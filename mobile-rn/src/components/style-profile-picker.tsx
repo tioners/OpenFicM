@@ -42,6 +42,7 @@ export function StyleProfilePickerSheet(input: {
     <Modal visible={input.visible} transparent animationType="slide" onRequestClose={input.onClose}>
       <SheetBackdrop onPress={input.onClose}>
         <View style={styles.sheet}>
+          <View style={styles.grabber} />
           <View style={styles.header}>
             {previewOption ? (
               <Pressable accessibilityLabel="返回文风列表" onPress={() => setPreviewId(null)} style={styles.iconButton}>
@@ -135,7 +136,8 @@ export function StyleProfilePickerSheet(input: {
 }
 
 const styles = themedStyles((colors) => StyleSheet.create({
-  sheet: { maxHeight: "86%", borderTopLeftRadius: radius.md, borderTopRightRadius: radius.md, backgroundColor: colors.background },
+  grabber: { alignSelf: "center", width: 36, height: 5, borderRadius: 3, marginTop: spacing.sm, marginBottom: spacing.xs, backgroundColor: colors.border },
+  sheet: { maxHeight: "86%", borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, backgroundColor: colors.surface },
   header: { minHeight: 70, flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingLeft: spacing.sm, paddingRight: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   headerCopy: { flex: 1, minWidth: 0, paddingVertical: spacing.sm },
   title: { color: colors.text, fontSize: 19, fontWeight: "700" },

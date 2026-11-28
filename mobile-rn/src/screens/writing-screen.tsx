@@ -15,7 +15,7 @@ import {
 } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 
-import { Button, EmptyState, ErrorNotice, Field, Header, Screen, SheetBackdrop } from "@/components/ui";
+import { Button, Card, EmptyState, ErrorNotice, Field, Header, IconButton, Screen, Sheet, SheetBackdrop, SheetHeader } from "@/components/ui";
 import { StyleProfilePickerSheet } from "@/components/style-profile-picker";
 import { exportNovel, type ExportScope } from "@/lib/export";
 import { styleProfileLabel } from "@/lib/style-label";
@@ -46,7 +46,7 @@ import { resolveModelSelection } from "@/llm/selection";
 import { evolveAuthorStyle } from "@/settings/lorn-style-plugin";
 import { listStyleProfileOptions, type StyleProfileOption } from "@/style/profile-options";
 import { useAppStore } from "@/store/app-store";
-import { colors, radius, spacing } from "@/theme";
+import { colors, radius, spacing, useResolvedScheme } from "@/theme";
 import { themedStyles } from "@/themed-styles";
 import type { Chapter, ChapterDraftSnapshot, Project, StyleProfile, Volume } from "@/types";
 
@@ -103,6 +103,7 @@ export function WritingScreen() {
   const [evolvingStyle, setEvolvingStyle] = useState(false);
   const draftRef = useRef<DraftState>({ chapterId: "", title: "", content: "", dirty: false, version: 0 });
   const savingRef = useRef(false);
+  const previewScrollRef = useRef<ScrollView>(null);
   const persistDraftRef = useRef<(force: boolean) => Promise<boolean>>(async () => true);
 
   useEffect(() => {
@@ -138,6 +139,16 @@ export function WritingScreen() {
     }
     return volumes.map((volume) => ({ volume, data: grouped.get(volume.id) ?? [] }));
   }, [chapters, volumes]);
+
+  // 阅读顺序（卷序 → 章序）拍平后的章节，用于“上一章 / 下一章”快捷切换。
+  const orderedChapters = useMemo(() => directorySections.flatMap((section) => section.data), [directorySections]);
+  const activeChapterIndex = activeChapter ? orderedChapters.findIndex((chapter) => chapter.id === activeChapter.id) : -1;
+  const previousChapter = activeChapterIndex > 0 ? orderedChapters[activeChapterIndex - 1] : null;
+  const nextChapter = activeChapterIndex >= 0 && activeChapterIndex < orderedChapters.length - 1
+    ? orderedChapters[activeChapterIndex + 1]
+    : null;
+  // 订阅明暗：标题栏、章节栏和预览正文都按当前配色重渲染。
+  useResolvedScheme();
 
   useEffect(() => {
     let cancelled = false;
@@ -297,6 +308,14 @@ export function WritingScreen() {
     if (!await persistDraft(false)) return;
     setCurrentChapter(chapterId);
     setChapterPickerVisible(false);
+    // 切章后让预览回到开头，否则会停在上一章的滚动位置。
+    previewScrollRef.current?.scrollTo({ y: 0, animated: false });
+  };
+
+  // 上一章 / 下一章：和目录里选章走同一条路径，保存与切换规则完全一致。
+  const goToAdjacentChapter = (chapter: Chapter | null) => {
+    if (!chapter) return;
+    void selectChapter(chapter.id);
   };
 
   const openNameDialog = async (dialog: NameDialog, initialValue: string) => {
@@ -539,107 +558,160 @@ export function WritingScreen() {
     ? "卷名"
     : "章节名";
 
-  if (!projectId) return <Screen><EmptyState title="请先从书架选择一部作品" /></Screen>;
-  if (loading) return <Screen><Header title="写作" /><View style={styles.loading}><Text style={styles.muted}>正在打开作品...</Text></View></Screen>;
+  if (!projectId) return <Screen><Header title="写作" /><EmptyState title="请先从书架选择一部作品" /></Screen>;
+  if (loading) return <Screen><Header title="写作" subtitle="正在打开作品…" /><View style={styles.loading}><ActivityIndicator color={colors.primary} /></View></Screen>;
 
   return (
     <Screen>
       <Header
         title={project?.title ?? "写作"}
+        subtitle={activeVolume ? `${activeVolume.title} · 共 ${chapters.length} 章` : undefined}
         action={(
-          <View style={styles.headerActions}>
-            <Pressable accessibilityLabel="导出作品" onPress={() => setExportPickerVisible(true)} style={styles.iconButton}>
-              <Ionicons name="share-outline" size={22} color={colors.primary} />
-            </Pressable>
-            <Pressable accessibilityLabel={volumes.length ? "新建章节" : "新建卷"} onPress={openNewChapter} style={styles.iconButton}>
-              <Ionicons name={volumes.length ? "document-text-outline" : "folder-open-outline"} size={23} color={colors.primary} />
-            </Pressable>
-          </View>
+          <>
+            <IconButton label="导出作品" name="share-outline" onPress={() => setExportPickerVisible(true)} />
+            <IconButton
+              label={volumes.length ? "新建章节" : "新建卷"}
+              name={volumes.length ? "add" : "folder-open-outline"}
+              onPress={openNewChapter}
+            />
+          </>
         )}
       />
       <KeyboardAvoidingView style={styles.flex} behavior="height" automaticOffset>
-        <Pressable accessibilityRole="button" onPress={() => setChapterPickerVisible(true)} style={styles.chapterPicker}>
-          <View style={styles.chapterPickerTextGroup}>
-            <Text numberOfLines={1} style={styles.chapterPickerVolume}>{activeVolume?.title ?? "作品目录"}</Text>
-            <Text numberOfLines={1} style={styles.chapterPickerText}>{activeChapter?.title ?? "选择章节"}</Text>
-          </View>
-          <Ionicons name="chevron-down" size={18} color={colors.textMuted} />
-        </Pressable>
-        <Pressable accessibilityRole="button" onPress={() => setStylePickerVisible(true)} style={styles.styleSelector}>
-          <Ionicons name="color-wand-outline" size={17} color={activeStyleProfile ? colors.primary : colors.textMuted} />
-          <Text numberOfLines={1} style={[styles.styleSelectorText, activeStyleProfile && styles.styleSelectorTextActive]}>
-            {activeStyleProfile ? styleProfileLabel(activeStyleProfile) : "不使用创作文风"}
-          </Text>
-          <Ionicons name="chevron-down" size={16} color={colors.textMuted} />
-        </Pressable>
+        <View style={styles.contextBar}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`打开目录，当前 ${activeChapter?.title ?? "未选择章节"}`}
+            onPress={() => setChapterPickerVisible(true)}
+            style={({ pressed }) => [styles.chapterChip, pressed && styles.pressed]}
+          >
+            <View style={styles.chapterChipCopy}>
+              <Text style={styles.chapterChipTitle} numberOfLines={1}>{activeChapter?.title ?? "选择章节"}</Text>
+            </View>
+            <Text style={styles.chapterPosition}>{activeChapter ? `${activeChapterIndex + 1}/${orderedChapters.length}` : ""}</Text>
+            <Ionicons name="chevron-down" size={16} color={colors.textMuted} />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`切换创作文风，当前 ${activeStyleProfile ? styleProfileLabel(activeStyleProfile) : "不使用创作文风"}`}
+            onPress={() => setStylePickerVisible(true)}
+            style={({ pressed }) => [styles.styleChip, pressed && styles.pressed]}
+          >
+            <Ionicons name="color-wand-outline" size={16} color={activeStyleProfile ? colors.primary : colors.textMuted} />
+            <Text style={[styles.styleChipText, activeStyleProfile ? styles.chipTextActive : styles.mutedText]} numberOfLines={1}>
+              {activeStyleProfile ? "文风" : "无文风"}
+            </Text>
+          </Pressable>
+        </View>
         {error ? <View style={styles.errorWrap}><ErrorNotice message={error} /></View> : null}
         {activeChapter ? (
-          <View style={styles.editor}>
-            {editing ? (
-              <>
+          editing ? (
+            <View style={styles.editor}>
+              <Card style={styles.editorCard}>
                 <TextInput
                   value={title}
                   onChangeText={(value) => updateDraft(value, content)}
                   style={styles.titleInput}
                   placeholder="章节标题"
                   placeholderTextColor={colors.textMuted}
+                  selectionColor={colors.primary}
+                  cursorColor={colors.primary}
                   maxLength={200}
                 />
+                <View style={styles.hairline} />
                 <TextInput
                   value={content}
                   onChangeText={(value) => updateDraft(title, value)}
                   style={[styles.contentInput, { fontSize: editorFontSize, lineHeight: Math.round(editorFontSize * 1.65) }]}
                   placeholder="开始写作..."
                   placeholderTextColor={colors.textMuted}
+                  selectionColor={colors.primary}
+                  cursorColor={colors.primary}
                   multiline
                   textAlignVertical="top"
                   autoCorrect
                 />
-                <View style={styles.editorFooter}>
-                  <Text style={styles.counter}>
-                    {content.replace(/\s/g, "").length + " 字" + (dirty ? " · 未保存" : savedAt ? " · " + savedAt + " 已保存" : "")}
-                  </Text>
-                  <Button label={saving ? "保存中" : "保存并预览"} onPress={() => { void saveAndPreview(); }} disabled={saving} loading={saving} />
-                </View>
-              </>
-            ) : (
-              <View style={styles.preview}>
-                <View style={styles.previewHeader}>
-                  <View style={styles.previewHeading}>
-                    <Text style={styles.previewTitle}>{title || "未命名章节"}</Text>
+              </Card>
+              <View style={styles.editorFooter}>
+                <Text style={styles.counter}>
+                  {content.replace(/\s/g, "").length + " 字" + (dirty ? " · 未保存" : savedAt ? " · " + savedAt + " 已保存" : "")}
+                </Text>
+                <Button label={saving ? "保存中" : "完成并预览"} size="small" icon="checkmark" onPress={() => { void saveAndPreview(); }} disabled={saving} loading={saving} />
+              </View>
+            </View>
+          ) : (
+            <View style={styles.preview}>
+              <ScrollView ref={previewScrollRef} style={styles.previewScroll} contentContainerStyle={styles.previewContent} showsVerticalScrollIndicator>
+                <Card style={styles.previewCard}>
+                  {activeVolume ? <Text style={styles.previewVolume} numberOfLines={1}>{activeVolume.title}</Text> : null}
+                  <Text style={styles.previewTitle}>{title || "未命名章节"}</Text>
+                  <View style={styles.previewMetaRow}>
                     <Text style={styles.previewMeta}>{content.replace(/\s/g, "").length + " 字" + (savedAt ? " · " + savedAt + " 已保存" : "")}</Text>
+                    {dirty ? <Text style={styles.previewMeta}>{activeChapterIndex + 1} / {orderedChapters.length}</Text> : null}
                   </View>
-                  <Pressable accessibilityLabel="编辑章节" onPress={() => setEditing(true)} style={styles.editButton}>
-                    <Ionicons name="create-outline" size={22} color={colors.primary} />
-                    <Text style={styles.editButtonText}>编辑</Text>
-                  </Pressable>
-                </View>
-                <ScrollView style={styles.previewScroll} contentContainerStyle={styles.previewContent} showsVerticalScrollIndicator>
+                  <View style={styles.hairline} />
                   <Text selectable style={[styles.previewText, { fontSize: editorFontSize, lineHeight: Math.round(editorFontSize * 1.65) }]}>
-                    {content || "本章暂无正文，点击右上角编辑开始写作。"}
+                    {content || "本章暂无正文，点击下方“编辑”开始写作。"}
                   </Text>
-                </ScrollView>
-                <View style={styles.editorFooter}>
-                  <Text style={styles.counter}>{dirty ? "正在保存修改..." : "预览模式"}</Text>
-                  <View style={styles.previewActions}>
-                    {pendingEvolution ? (
-                      <Button label="进化作者文风" variant="secondary" onPress={() => { void evolveFromRevision(); }} disabled={saving || evolvingStyle} loading={evolvingStyle} />
-                    ) : null}
-                    {dirty ? <Button label="保存" onPress={() => { void persistDraft(true); }} disabled={saving} loading={saving} /> : null}
-                  </View>
+                </Card>
+              </ScrollView>
+              {/* 阅读时最常用的动作：上一章 / 目录 / 下一章，不必再点正文唤起目录。 */}
+              <View style={styles.chapterNav}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={previousChapter ? `上一章 ${previousChapter.title}` : "已经是第一章"}
+                  disabled={!previousChapter || saving}
+                  onPress={() => goToAdjacentChapter(previousChapter)}
+                  style={({ pressed }) => [styles.navButton, pressed && styles.pressed]}
+                >
+                  <Ionicons name="chevron-back" size={20} color={previousChapter ? colors.primary : colors.textMuted} />
+                  <Text style={[styles.navText, !previousChapter && styles.mutedText]} numberOfLines={1}>
+                    {previousChapter?.title ?? "第一章"}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="打开目录"
+                  onPress={() => setChapterPickerVisible(true)}
+                  style={({ pressed }) => [styles.navCenter, pressed && styles.pressed]}
+                >
+                  <Ionicons name="list-outline" size={18} color={colors.primary} />
+                  <Text style={styles.navCenterText}>目录</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={nextChapter ? `下一章 ${nextChapter.title}` : "已经是最后一章"}
+                  disabled={!nextChapter || saving}
+                  onPress={() => goToAdjacentChapter(nextChapter)}
+                  style={({ pressed }) => [styles.navButtonRight, pressed && styles.pressed]}
+                >
+                  <Text style={[styles.navText, !nextChapter && styles.mutedText]} numberOfLines={1}>
+                    {nextChapter?.title ?? "最后一章"}
+                  </Text>
+                  <Ionicons name="chevron-forward" size={20} color={nextChapter ? colors.primary : colors.textMuted} />
+                </Pressable>
+              </View>
+              <View style={styles.editorFooter}>
+                <Text style={styles.counter}>{dirty ? "正在保存修改..." : "预览模式"}</Text>
+                <View style={styles.previewActions}>
+                  {pendingEvolution ? (
+                    <Button label="进化作者文风" size="small" variant="secondary" onPress={() => { void evolveFromRevision(); }} disabled={saving || evolvingStyle} loading={evolvingStyle} />
+                  ) : null}
+                  {dirty ? <Button label="保存" size="small" variant="secondary" onPress={() => { void persistDraft(true); }} disabled={saving} loading={saving} /> : null}
+                  <Button label="编辑" size="small" icon="create-outline" onPress={() => setEditing(true)} />
                 </View>
               </View>
-            )}
-          </View>
+            </View>
+          )
         ) : volumes[0] ? (
           <EmptyState
             title={"《" + volumes[0].title + "》还没有章节"}
-            action={<Button label="新建章节" onPress={openNewChapter} />}
+            action={<Button label="新建章节" icon="add" onPress={openNewChapter} />}
           />
         ) : (
           <EmptyState
             title="还没有卷"
-            action={<Button label="新建卷" onPress={() => { void openNameDialog({ kind: "create-volume" }, "第一卷"); }} />}
+            action={<Button label="新建卷" icon="add" onPress={() => { void openNameDialog({ kind: "create-volume" }, "第一卷"); }} />}
           />
         )}
       </KeyboardAvoidingView>
@@ -655,80 +727,75 @@ export function WritingScreen() {
 
       <Modal visible={chapterPickerVisible} transparent animationType="slide" onRequestClose={() => setChapterPickerVisible(false)}>
         <SheetBackdrop onPress={() => setChapterPickerVisible(false)}>
-          <View style={styles.directorySheet}>
-            <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>作品目录</Text>
-              <View style={styles.sheetHeaderActions}>
-                <Pressable
-                  accessibilityLabel="新建卷"
-                  onPress={() => { void openNameDialog({ kind: "create-volume" }, "第" + (volumes.length + 1) + "卷"); }}
-                  style={styles.iconButton}
-                >
-                  <Ionicons name="folder-open-outline" size={22} color={colors.primary} />
-                </Pressable>
-                <Pressable accessibilityLabel="关闭目录" onPress={() => setChapterPickerVisible(false)} style={styles.iconButton}>
-                  <Ionicons name="close" size={24} color={colors.textMuted} />
-                </Pressable>
-              </View>
-            </View>
+          <Sheet style={styles.directorySheet}>
+            <SheetHeader
+              title="作品目录"
+              subtitle={`${volumes.length} 卷 · ${chapters.length} 章`}
+              actions={(
+                <>
+                  <IconButton
+                    label="新建卷"
+                    name="folder-open-outline"
+                    size={20}
+                    onPress={() => { void openNameDialog({ kind: "create-volume" }, "第" + (volumes.length + 1) + "卷"); }}
+                  />
+                  <IconButton label="关闭目录" name="close" tint="muted" onPress={() => setChapterPickerVisible(false)} />
+                </>
+              )}
+            />
             <SectionList
               sections={directorySections}
               keyExtractor={(item) => item.id}
               stickySectionHeadersEnabled={false}
               style={styles.directoryListScroll}
               contentContainerStyle={styles.directoryList}
+              keyboardShouldPersistTaps="handled"
               renderSectionHeader={({ section }) => (
                 <View style={styles.volumeHeader}>
-                  <Ionicons name="folder-open-outline" size={18} color={colors.accent} />
                   <Text numberOfLines={1} style={styles.volumeTitle}>{section.volume.title}</Text>
                   <Text style={styles.volumeCount}>{section.data.length + " 章"}</Text>
-                  <Pressable
-                    accessibilityLabel={"在" + section.volume.title + "中新建章节"}
+                  <IconButton
+                    label={"在" + section.volume.title + "中新建章节"}
+                    name="add"
+                    size={20}
                     onPress={() => {
                       void openNameDialog(
                         { kind: "create-chapter", volume: section.volume },
                         "第" + (chapters.length + 1) + "章",
                       );
                     }}
-                    style={styles.rowAction}
-                  >
-                    <Ionicons name="add" size={21} color={colors.primary} />
-                  </Pressable>
-                  <Pressable
-                    accessibilityLabel={"管理" + section.volume.title}
+                  />
+                  <IconButton
+                    label={"管理" + section.volume.title}
+                    name="ellipsis-horizontal"
+                    size={18}
+                    tint="muted"
                     onPress={() => setDirectoryTarget({ kind: "volume", volume: section.volume })}
-                    style={styles.rowAction}
-                  >
-                    <Ionicons name="ellipsis-horizontal" size={20} color={colors.textMuted} />
-                  </Pressable>
+                  />
                 </View>
               )}
-              renderItem={({ item }) => (
-                <Pressable
-                  onPress={() => { void selectChapter(item.id); }}
-                  style={[styles.chapterRow, item.id === activeChapter?.id && styles.chapterRowActive]}
-                >
-                  <Ionicons
-                    name="document-text-outline"
-                    size={18}
-                    color={item.id === activeChapter?.id ? colors.primary : colors.textMuted}
-                  />
-                  <Text numberOfLines={1} style={[styles.chapterRowText, item.id === activeChapter?.id && styles.chapterRowTextActive]}>
-                    {item.title}
-                  </Text>
-                  {item.id === activeChapter?.id ? <Ionicons name="checkmark" size={20} color={colors.primary} /> : null}
-                  <Pressable
-                    accessibilityLabel={"管理" + item.title}
-                    onPress={(event) => {
-                      event.stopPropagation();
-                      setDirectoryTarget({ kind: "chapter", chapter: item });
-                    }}
-                    style={styles.rowAction}
-                  >
-                    <Ionicons name="ellipsis-horizontal" size={20} color={colors.textMuted} />
-                  </Pressable>
-                </Pressable>
-              )}
+              renderItem={({ section, index, item }) => {
+                const selected = item.id === activeChapter?.id;
+                const first = index === 0;
+                const last = index === section.data.length - 1;
+                return (
+                  <View style={[styles.chapterRow, !first && styles.chapterRowDivider, first && styles.chapterRowFirst, last && styles.chapterRowLast]}>
+                    <Pressable onPress={() => { void selectChapter(item.id); }} style={styles.chapterRowMain}>
+                      <Text numberOfLines={1} style={[styles.chapterRowText, selected && styles.chapterRowTextActive]}>
+                        {item.title}
+                      </Text>
+                    </Pressable>
+                    {selected ? <Ionicons name="checkmark-circle" size={20} color={colors.primary} /> : null}
+                    <IconButton
+                      label={"管理" + item.title}
+                      name="ellipsis-horizontal"
+                      size={18}
+                      tint="muted"
+                      onPress={() => setDirectoryTarget({ kind: "chapter", chapter: item })}
+                    />
+                  </View>
+                );
+              }}
               ListEmptyComponent={(
                 <EmptyState
                   title="还没有卷"
@@ -736,90 +803,97 @@ export function WritingScreen() {
                 />
               )}
             />
-          </View>
+          </Sheet>
         </SheetBackdrop>
       </Modal>
 
       <Modal visible={exportPickerVisible} transparent animationType="fade" onRequestClose={() => setExportPickerVisible(false)}>
         <SheetBackdrop onPress={() => setExportPickerVisible(false)}>
-          <View style={styles.actionSheet}>
-            <View style={styles.exportHeader}>
-              <Text style={styles.actionTitle}>导出作品</Text>
-              <Pressable accessibilityLabel="关闭导出选项" onPress={() => setExportPickerVisible(false)} style={styles.iconButton}>
-                <Ionicons name="close" size={24} color={colors.textMuted} />
+          <Sheet style={styles.actionSheet}>
+            <SheetHeader title="导出作品" subtitle="导出为 Markdown，交给系统分享面板" actions={<IconButton label="关闭导出选项" name="close" tint="muted" onPress={() => setExportPickerVisible(false)} />} />
+            <Card style={styles.actionCard}>
+              <Pressable disabled={exporting || !activeChapter} onPress={() => { void handleExport("chapter"); }} style={[styles.actionRow, (!activeChapter || exporting) && styles.actionRowDisabled]}>
+                <Ionicons name="document-text-outline" size={22} color={colors.primary} />
+                <View style={styles.actionTextCopy}>
+                  <Text style={styles.actionText}>当前章节</Text>
+                  <Text style={styles.actionMeta} numberOfLines={1}>{activeChapter?.title ?? "没有可导出的章节"}</Text>
+                </View>
+                {exporting ? <ActivityIndicator color={colors.primary} /> : <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />}
               </Pressable>
-            </View>
-            <Pressable disabled={exporting || !activeChapter} onPress={() => { void handleExport("chapter"); }} style={[styles.exportOption, (!activeChapter || exporting) && styles.exportOptionDisabled]}>
-              <Ionicons name="document-text-outline" size={23} color={activeChapter ? colors.primary : colors.textMuted} />
-              <View style={styles.exportOptionText}>
-                <Text style={styles.exportOptionTitle}>当前章节</Text>
-                <Text style={styles.exportOptionMeta} numberOfLines={1}>{activeChapter?.title ?? "没有可导出的章节"}</Text>
-              </View>
-              {exporting ? <ActivityIndicator color={colors.primary} /> : <Ionicons name="chevron-forward" size={19} color={colors.textMuted} />}
-            </Pressable>
-            <Pressable disabled={exporting || !activeVolume} onPress={() => { void handleExport("volume"); }} style={[styles.exportOption, (!activeVolume || exporting) && styles.exportOptionDisabled]}>
-              <Ionicons name="folder-open-outline" size={23} color={activeVolume ? colors.primary : colors.textMuted} />
-              <View style={styles.exportOptionText}>
-                <Text style={styles.exportOptionTitle}>当前卷</Text>
-                <Text style={styles.exportOptionMeta} numberOfLines={1}>{activeVolume?.title ?? "没有可导出的卷"}</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={19} color={colors.textMuted} />
-            </Pressable>
-            <Pressable disabled={exporting || !volumes.length} onPress={() => { void handleExport("book"); }} style={[styles.exportOption, (!volumes.length || exporting) && styles.exportOptionDisabled]}>
-              <Ionicons name="library-outline" size={23} color={volumes.length ? colors.primary : colors.textMuted} />
-              <View style={styles.exportOptionText}>
-                <Text style={styles.exportOptionTitle}>整本小说</Text>
-                <Text style={styles.exportOptionMeta}>{volumes.length + " 卷 · " + chapters.length + " 章"}</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={19} color={colors.textMuted} />
-            </Pressable>
-          </View>
+              <View style={styles.hairline} />
+              <Pressable disabled={exporting || !activeVolume} onPress={() => { void handleExport("volume"); }} style={[styles.actionRow, (!activeVolume || exporting) && styles.actionRowDisabled]}>
+                <Ionicons name="folder-open-outline" size={22} color={colors.primary} />
+                <View style={styles.actionTextCopy}>
+                  <Text style={styles.actionText}>当前卷</Text>
+                  <Text style={styles.actionMeta} numberOfLines={1}>{activeVolume?.title ?? "没有可导出的卷"}</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+              </Pressable>
+              <View style={styles.hairline} />
+              <Pressable disabled={exporting || !volumes.length} onPress={() => { void handleExport("book"); }} style={[styles.actionRow, (!volumes.length || exporting) && styles.actionRowDisabled]}>
+                <Ionicons name="library-outline" size={22} color={colors.primary} />
+                <View style={styles.actionTextCopy}>
+                  <Text style={styles.actionText}>整本小说</Text>
+                  <Text style={styles.actionMeta}>{volumes.length + " 卷 · " + chapters.length + " 章"}</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+              </Pressable>
+            </Card>
+          </Sheet>
         </SheetBackdrop>
       </Modal>
+
       <Modal visible={Boolean(directoryTarget)} transparent animationType="fade" onRequestClose={() => setDirectoryTarget(null)}>
         <SheetBackdrop onPress={() => setDirectoryTarget(null)}>
-          <View style={styles.actionSheet}>
-            <Text numberOfLines={2} style={styles.actionTitle}>
-              {directoryTarget?.kind === "volume" ? directoryTarget.volume.title : directoryTarget?.chapter.title}
-            </Text>
-            {directoryTarget?.kind === "volume" ? (
+          <Sheet style={styles.actionSheet}>
+            <SheetHeader
+              title={directoryTarget?.kind === "volume" ? directoryTarget.volume.title : directoryTarget?.chapter.title ?? ""}
+              actions={<IconButton label="关闭" name="close" tint="muted" onPress={() => setDirectoryTarget(null)} />}
+            />
+            <Card style={styles.actionCard}>
+              {directoryTarget?.kind === "volume" ? (
+                <>
+                  <Pressable
+                    onPress={() => {
+                      void openNameDialog(
+                        { kind: "create-chapter", volume: directoryTarget.volume },
+                        "第" + (chapters.length + 1) + "章",
+                      );
+                    }}
+                    style={styles.actionRow}
+                  >
+                    <Ionicons name="add-circle-outline" size={22} color={colors.primary} />
+                    <Text style={styles.actionText}>新建章节</Text>
+                  </Pressable>
+                  <View style={styles.hairline} />
+                </>
+              ) : null}
               <Pressable
                 onPress={() => {
-                  void openNameDialog(
-                    { kind: "create-chapter", volume: directoryTarget.volume },
-                    "第" + (chapters.length + 1) + "章",
-                  );
+                  if (directoryTarget?.kind === "volume") {
+                    void openNameDialog({ kind: "rename-volume", volume: directoryTarget.volume }, directoryTarget.volume.title);
+                  } else if (directoryTarget?.kind === "chapter") {
+                    void openNameDialog({ kind: "rename-chapter", chapter: directoryTarget.chapter }, directoryTarget.chapter.title);
+                  }
                 }}
                 style={styles.actionRow}
               >
-                <Ionicons name="add-circle-outline" size={22} color={colors.primary} />
-                <Text style={styles.actionText}>新建章节</Text>
+                <Ionicons name="create-outline" size={22} color={colors.text} />
+                <Text style={styles.actionText}>重命名</Text>
               </Pressable>
-            ) : null}
-            <Pressable
-              onPress={() => {
-                if (directoryTarget?.kind === "volume") {
-                  void openNameDialog({ kind: "rename-volume", volume: directoryTarget.volume }, directoryTarget.volume.title);
-                } else if (directoryTarget?.kind === "chapter") {
-                  void openNameDialog({ kind: "rename-chapter", chapter: directoryTarget.chapter }, directoryTarget.chapter.title);
-                }
-              }}
-              style={styles.actionRow}
-            >
-              <Ionicons name="create-outline" size={22} color={colors.text} />
-              <Text style={styles.actionText}>重命名</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                if (directoryTarget?.kind === "volume") confirmDeleteVolume(directoryTarget.volume);
-                else if (directoryTarget?.kind === "chapter") void confirmDeleteChapter(directoryTarget.chapter);
-              }}
-              style={styles.actionRow}
-            >
-              <Ionicons name="trash-outline" size={22} color={colors.danger} />
-              <Text style={styles.actionTextDanger}>{directoryTarget?.kind === "volume" ? "删除卷" : "删除章节"}</Text>
-            </Pressable>
-          </View>
+              <View style={styles.hairline} />
+              <Pressable
+                onPress={() => {
+                  if (directoryTarget?.kind === "volume") confirmDeleteVolume(directoryTarget.volume);
+                  else if (directoryTarget?.kind === "chapter") void confirmDeleteChapter(directoryTarget.chapter);
+                }}
+                style={styles.actionRow}
+              >
+                <Ionicons name="trash-outline" size={22} color={colors.danger} />
+                <Text style={styles.actionTextDanger}>{directoryTarget?.kind === "volume" ? "删除卷" : "删除章节"}</Text>
+              </Pressable>
+            </Card>
+          </Sheet>
         </SheetBackdrop>
       </Modal>
 
@@ -849,127 +923,112 @@ export function WritingScreen() {
 
 const styles = themedStyles((colors) => StyleSheet.create({
   flex: { flex: 1 },
+  pressed: { opacity: 0.6 },
+  hairline: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border },
   loading: { flex: 1, alignItems: "center", justifyContent: "center" },
-  muted: { color: colors.textMuted, fontSize: 15, padding: spacing.lg, textAlign: "center" },
-  iconButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  headerActions: { flexDirection: "row", alignItems: "center" },
-  chapterPicker: {
-    minHeight: 56,
+  mutedText: { color: colors.textMuted },
+  chipTextActive: { color: colors.primary },
+  contextBar: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
+  chapterChip: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.sm,
-    paddingHorizontal: spacing.lg,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
+    paddingLeft: spacing.md,
+    paddingRight: spacing.sm,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
   },
-  chapterPickerTextGroup: { flex: 1, minWidth: 0, gap: 2 },
-  chapterPickerVolume: { color: colors.textMuted, fontSize: 12, fontWeight: "600" },
-  chapterPickerText: { color: colors.text, fontSize: 15, fontWeight: "700" },
-  styleSelector: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.lg, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border, backgroundColor: colors.surface },
-  styleSelectorText: { flex: 1, color: colors.textMuted, fontSize: 13, fontWeight: "600" },
-  styleSelectorTextActive: { color: colors.primary },
-  errorWrap: { paddingHorizontal: spacing.lg, paddingTop: spacing.md },
-  editor: { flex: 1, padding: spacing.lg, gap: spacing.md },
-  preview: { flex: 1, gap: spacing.md },
-  previewHeader: { flexDirection: "row", alignItems: "center", gap: spacing.md, paddingBottom: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
-  previewHeading: { flex: 1, minWidth: 0, gap: spacing.xs },
-  previewTitle: { color: colors.text, fontSize: 23, fontWeight: "700" },
-  previewMeta: { color: colors.textMuted, fontSize: 12 },
-  editButton: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: spacing.xs, paddingHorizontal: spacing.sm },
-  editButtonText: { color: colors.primary, fontSize: 14, fontWeight: "700" },
+  chapterChipCopy: { flex: 1, minWidth: 0 },
+  chapterChipTitle: { color: colors.text, fontSize: 16, fontWeight: "700" },
+  chapterPosition: { color: colors.textMuted, fontSize: 12, fontWeight: "600" },
+  styleChip: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+  },
+  styleChipText: { color: colors.text, fontSize: 13, fontWeight: "600" },
+  errorWrap: { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
+  editor: { flex: 1, paddingHorizontal: spacing.lg, paddingBottom: spacing.sm, gap: spacing.sm },
+  editorCard: { flex: 1, paddingHorizontal: spacing.lg, paddingTop: spacing.sm },
+  titleInput: { color: colors.text, fontSize: 22, fontWeight: "700", paddingVertical: spacing.md },
+  contentInput: { flex: 1, minHeight: 220, color: colors.text, fontSize: 17, lineHeight: 28, paddingTop: spacing.md },
+  preview: { flex: 1, gap: spacing.sm },
   previewScroll: { flex: 1 },
-  previewContent: { paddingVertical: spacing.md, paddingBottom: spacing.xl },
-  previewText: { minHeight: 220, color: colors.text },
-  titleInput: { color: colors.text, fontSize: 22, fontWeight: "700", paddingVertical: spacing.sm },
-  contentInput: { flex: 1, minHeight: 220, color: colors.text, fontSize: 17, lineHeight: 28, padding: 0 },
-  editorFooter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: spacing.md },
+  previewContent: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.sm },
+  previewCard: { paddingHorizontal: spacing.lg, paddingTop: spacing.lg, paddingBottom: spacing.xl },
+  previewVolume: { color: colors.textMuted, fontSize: 12, fontWeight: "600" },
+  previewTitle: { marginTop: 2, color: colors.text, fontSize: 24, fontWeight: "800", letterSpacing: -0.3 },
+  previewMetaRow: { marginTop: spacing.xs, marginBottom: spacing.md, flexDirection: "row", justifyContent: "space-between", gap: spacing.md },
+  previewMeta: { color: colors.textMuted, fontSize: 12 },
+  previewText: { marginTop: spacing.lg, color: colors.text },
+  // 章节导航条：两端是上一章/下一章（显示相邻章节标题），中间是目录入口。
+  chapterNav: {
+    marginTop: spacing.xs,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
+    paddingHorizontal: spacing.lg,
+  },
+  navButton: { flex: 1, minWidth: 0, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surface },
+  navButtonRight: { justifyContent: "flex-end" },
+  navText: { flexShrink: 1, color: colors.primary, fontSize: 13, fontWeight: "600" },
+  navCenter: { minWidth: 72, minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, borderRadius: radius.md, backgroundColor: colors.primarySoft },
+  navCenterText: { color: colors.primary, fontSize: 13, fontWeight: "700" },
+  editorFooter: { minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: spacing.sm, paddingHorizontal: spacing.lg },
   previewActions: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end", gap: spacing.sm },
   counter: { flex: 1, color: colors.textMuted, fontSize: 12 },
   centeredBackdrop: { flex: 1, justifyContent: "center", padding: spacing.lg, backgroundColor: colors.overlay },
-  directorySheet: {
-    maxHeight: "82%",
-    minHeight: "46%",
-    paddingBottom: spacing.lg,
-    borderTopLeftRadius: radius.md,
-    borderTopRightRadius: radius.md,
-    backgroundColor: colors.background,
-  },
-  sheetHeader: {
-    minHeight: 58,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingLeft: spacing.lg,
-    paddingRight: spacing.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-  },
-  sheetHeaderActions: { flexDirection: "row", alignItems: "center" },
-  sheetTitle: { color: colors.text, fontSize: 18, fontWeight: "700" },
+  nameDialog: { gap: spacing.lg, padding: spacing.xl, borderRadius: radius.xl, backgroundColor: colors.surface },
+  nameDialogTitle: { color: colors.text, fontSize: 19, fontWeight: "700", textAlign: "center" },
+  nameDialogActions: { flexDirection: "row", gap: spacing.sm },
+  directorySheet: { maxHeight: "84%", minHeight: "50%", paddingBottom: spacing.lg },
   // 父层只有 maxHeight，ScrollView/FlatList 默认不收缩会把超出部分顶出可视区且滚不动，必须允许它收缩。
   directoryListScroll: { flexShrink: 1 },
-  directoryList: { paddingBottom: spacing.lg },
+  directoryList: { paddingHorizontal: spacing.md, paddingBottom: spacing.lg },
   volumeHeader: {
+    minHeight: 48,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    paddingLeft: spacing.sm,
+  },
+  volumeTitle: { flex: 1, minWidth: 0, color: colors.textMuted, fontSize: 13, fontWeight: "700" },
+  volumeCount: { color: colors.textMuted, fontSize: 12 },
+  // 同一卷的章节收进一张卡片：首行圆上角、末行圆下角。
+  chapterRow: {
     minHeight: 50,
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.sm,
-    paddingLeft: spacing.lg,
+    paddingLeft: spacing.md,
     paddingRight: spacing.xs,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-    backgroundColor: colors.surfaceMuted,
+    backgroundColor: colors.surface,
   },
-  volumeTitle: { flex: 1, minWidth: 0, color: colors.text, fontSize: 15, fontWeight: "700" },
-  volumeCount: { color: colors.textMuted, fontSize: 12 },
-  chapterRow: {
-    minHeight: 52,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
-    paddingLeft: spacing.xl,
-    paddingRight: spacing.xs,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-    backgroundColor: colors.background,
-  },
-  chapterRowActive: { backgroundColor: colors.surface },
-  chapterRowText: { flex: 1, minWidth: 0, color: colors.text, fontSize: 15 },
+  chapterRowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  chapterRowFirst: { borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg },
+  chapterRowLast: { borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg, marginBottom: spacing.md },
+  chapterRowMain: { flex: 1, minHeight: 50, justifyContent: "center" },
+  chapterRowText: { color: colors.text, fontSize: 15 },
   chapterRowTextActive: { color: colors.primary, fontWeight: "700" },
-  rowAction: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  actionSheet: {
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.lg,
-    paddingBottom: spacing.xl,
-    borderTopLeftRadius: radius.md,
-    borderTopRightRadius: radius.md,
-    backgroundColor: colors.background,
-  },
-  exportHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingLeft: spacing.sm },
-  exportOption: { minHeight: 66, flexDirection: "row", alignItems: "center", gap: spacing.md, paddingHorizontal: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
-  exportOptionDisabled: { opacity: 0.48 },
-  exportOptionText: { flex: 1, minWidth: 0, gap: 2 },
-  exportOptionTitle: { color: colors.text, fontSize: 16, fontWeight: "700" },
-  exportOptionMeta: { color: colors.textMuted, fontSize: 12 },
-  actionTitle: {
-    color: colors.textMuted,
-    fontSize: 13,
-    lineHeight: 19,
-    paddingHorizontal: spacing.sm,
-    paddingBottom: spacing.sm,
-  },
+  actionSheet: { paddingBottom: spacing.xl, paddingHorizontal: spacing.lg },
+  actionCard: { marginTop: spacing.md },
   actionRow: {
-    minHeight: 54,
+    minHeight: 56,
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.md,
-    paddingHorizontal: spacing.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
+    paddingHorizontal: spacing.lg,
   },
-  actionText: { color: colors.text, fontSize: 16, fontWeight: "600" },
+  actionRowDisabled: { opacity: 0.45 },
+  actionTextCopy: { flex: 1, minWidth: 0, gap: 2 },
+  actionText: { flexShrink: 1, color: colors.text, fontSize: 16, fontWeight: "600" },
+  actionMeta: { color: colors.textMuted, fontSize: 12 },
   actionTextDanger: { color: colors.danger, fontSize: 16, fontWeight: "600" },
-  nameDialog: { gap: spacing.lg, padding: spacing.xl, borderRadius: radius.md, backgroundColor: colors.background },
-  nameDialogTitle: { color: colors.text, fontSize: 20, fontWeight: "700" },
-  nameDialogActions: { flexDirection: "row", justifyContent: "flex-end", gap: spacing.sm },
 }));

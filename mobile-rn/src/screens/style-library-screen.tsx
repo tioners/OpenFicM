@@ -38,7 +38,7 @@ import { importStyleSource, deleteStyleSource } from "@/style/source-library";
 import { useStyleDistillationStore } from "@/style/distillation-store";
 import { cancelStyleDistillation, startStyleDistillation } from "@/style/distillation-runner";
 import { useAppStore } from "@/store/app-store";
-import { colors, radius, spacing } from "@/theme";
+import { colors, radius, spacing, useResolvedScheme } from "@/theme";
 import { themedStyles } from "@/themed-styles";
 import type { StyleProfile, StyleSource } from "@/types";
 
@@ -53,6 +53,8 @@ function formatName(source: StyleSource): string {
 }
 
 export function StyleLibraryScreen() {
+  // 订阅明暗：切换模式后整页按当前配色重渲染。
+  useResolvedScheme();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const projectId = useAppStore((state) => state.currentProjectId);
   const [sources, setSources] = useState<StyleSource[]>([]);

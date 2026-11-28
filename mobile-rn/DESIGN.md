@@ -29,12 +29,12 @@
 - 仅构建 arm64-v8a；APK 不包含 GGUF、Agent 或 Skill，首次启动按需下载到应用私有目录。
 - `standalone` 使用调试证书但关闭开发服务器模式并内置 JS，供手机脱离电脑手动测试；普通 `debug` 仍保留 Metro 开发体验。
 - softwareKeyboardLayoutMode=resize、Manifest adjustResize 与 react-native-keyboard-controller 共同处理厂商输入法。
-- 长表单使用焦点感知滚动容器；写作和助手页面按键盘高度缩短，底部编辑区域不会被遮挡。
+- 长表单使用焦点感知滚动容器；写作和助手页面按键盘高度缩短，底部编辑区域不会被遮挡。带输入框的底部弹层统一用 `KeyboardAvoidingView behavior="height" automaticOffset` 包住弹层、内部 `KeyboardAwareScrollView`，不要只放普通 ScrollView。
 - Android 原生目录随项目交付并直接构建；修改 app.json、Expo 插件或原生依赖后必须重新运行 prebuild，并复核本地 SDK 路径、Gradle 镜像脚本、ABI 和权限。
 
 ## 写作与导出
 
-- 章节默认以预览模式打开，显式点击编辑后才显示输入框；保存成功后返回预览，减少触屏误改。
+- 章节默认以预览模式打开，显式点击编辑后才显示输入框；保存成功后返回预览，减少触屏误改。预览底部常驻上一章 / 目录 / 下一章导航条。
 - 导出前先持久化当前草稿，再从 SQLite 读取最新卷章数据，支持当前章节、当前卷和整本小说三种范围。
 - 导出内容在应用缓存目录生成 Markdown，文件名剔除 Android/Windows 非法字符，然后交给系统分享面板；应用不自行申请外部存储权限。
 
@@ -88,6 +88,15 @@ Gemini function declaration 使用大写 Schema 类型，并移除不受支持�
 - 上游构建工具风险：npm Audit 当前标记 Metro 使用的 `image-size@1.2.1` 和 iOS 工程生成链的 `uuid@7.0.3`；两者不进入 Android 运行时数据路径，且自动修复会把 Expo 57 错误降级到 53，因此本版本不强制覆盖，等待 Expo SDK 上游升级。
 
 ## 变更记录
+
+### 2026-11-28 - iOS 风格界面重构与四个反馈的修复
+
+- 助手消息列表改为 `inverted` 倒序：偏移 0 即最新消息，进入/切换对话、新消息到达天然停在底部，不再依赖"等内容布局完再 scrollToEnd"（长对话里会被估算高度骗到一半）。
+- `Field` 的 `style` 改为合并而不是覆盖：此前传了 `style` 的输入框（笔记内容、世界书说明/条目、角色设定）没有文字颜色，跟随系统默认色，表现为深色下黑字、浅色下白字。
+- 主题订阅规则固化：每个页面根组件、`Header`、`Field` 调用 `useResolvedScheme()`；`MarkdownView` 的解析缓存把明暗算进依赖。禁止用 `NavigationContainer` 的 `key` 重挂导航树来切主题（会丢失导航状态）。
+- 设计令牌改为 iOS 分组色系；`ui.tsx` 新增 `IconButton`、`Card`、`SectionTitle`、`Sheet`、`SheetHeader`，`Button` 支持 `size="small"`、`icon`、`style`。书架/助手/写作/笔记/角色/世界书改为分组卡片布局；设置类页面只继承令牌与共享组件。
+- 笔记编辑弹层补上键盘避让（与角色/世界书相同结构）。
+- 写作预览底部增加上一章 / 目录 / 下一章导航条。
 
 ### 2026-08-17 - React Native Android 核心移植
 

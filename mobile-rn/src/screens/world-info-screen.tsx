@@ -1,6 +1,5 @@
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
-import { Ionicons } from "@expo/vector-icons";
 import { useCallback, useState } from "react";
 import {
   ActivityIndicator,
@@ -15,7 +14,7 @@ import {
 } from "react-native";
 import { KeyboardAwareScrollView, KeyboardAvoidingView } from "react-native-keyboard-controller";
 
-import { Button, EmptyState, ErrorNotice, Field, Header, Screen } from "@/components/ui";
+import { Button, Card, EmptyState, ErrorNotice, Field, Header, IconButton, Screen, Sheet, SheetHeader } from "@/components/ui";
 import {
   deleteWorldInfoEntry,
   getOrCreateWorldInfo,
@@ -27,7 +26,7 @@ import {
 import { exportWorldInfo, type LibraryExportFormat } from "@/lib/export";
 import type { RootStackParamList } from "@/navigation/types";
 import { useAppStore } from "@/store/app-store";
-import { colors, radius, spacing } from "@/theme";
+import { colors, spacing, useResolvedScheme } from "@/theme";
 import { themedStyles } from "@/themed-styles";
 import type { Project, WorldInfo, WorldInfoEntry } from "@/types";
 
@@ -48,6 +47,9 @@ export function WorldInfoScreen() {
   const [entryName, setEntryName] = useState("");
   const [entryContent, setEntryContent] = useState("");
   const [entryEnabled, setEntryEnabled] = useState(true);
+
+  // 订阅明暗：列表卡片、输入框和弹层都按当前配色重渲染。
+  useResolvedScheme();
 
   const load = useCallback(async () => {
     if (!projectId) {
@@ -162,14 +164,20 @@ export function WorldInfoScreen() {
     <Screen>
       <Header
         title="世界书"
+        subtitle={worldInfo ? `${worldInfo.name} · ${entries.length} 个条目` : undefined}
         onBack={() => navigation.goBack()}
         action={(
-          <View style={styles.headerActions}>
-            <Pressable accessibilityLabel="批量导出世界书" disabled={exporting || !entries.length} onPress={() => chooseExport(entries, "导出全部世界书条目")} style={styles.iconButton}>
-              {exporting ? <ActivityIndicator size="small" color={colors.primary} /> : <Ionicons name="download-outline" size={22} color={entries.length ? colors.primary : colors.textMuted} />}
-            </Pressable>
-            <Pressable accessibilityLabel="新建世界书条目" onPress={() => openEntryEditor()} style={styles.iconButton}><Ionicons name="add" size={26} color={colors.primary} /></Pressable>
-          </View>
+          <>
+            <IconButton
+              label="批量导出世界书"
+              name="download-outline"
+              size={20}
+              disabled={exporting || !entries.length}
+              loading={exporting}
+              onPress={() => chooseExport(entries, "导出全部世界书条目")}
+            />
+            <IconButton label="新建世界书条目" name="add" onPress={() => openEntryEditor()} />
+          </>
         )}
       />
       {error ? <View style={styles.errorWrap}><ErrorNotice message={error} onRetry={() => void load()} /></View> : null}
@@ -182,38 +190,49 @@ export function WorldInfoScreen() {
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             contentContainerStyle={entries.length ? styles.list : styles.emptyList}
+            ItemSeparatorComponent={() => <View style={styles.rowGap} />}
             ListHeaderComponent={
-              <View style={styles.bookForm}>
-                <Field label="世界书名称" value={bookName} onChangeText={setBookName} />
-                <Field label="说明" value={bookDescription} onChangeText={setBookDescription} multiline textAlignVertical="top" style={styles.bookDescription} />
-                <Button label="保存世界书信息" onPress={() => void saveBook()} disabled={!bookName.trim()} loading={saving} />
+              <Card style={styles.bookForm}>
+                <Field label="世界书名称" value={bookName} onChangeText={setBookName} returnKeyType="next" />
+                <Field label="说明" value={bookDescription} onChangeText={setBookDescription} multiline style={styles.bookDescription} />
+                <Button label="保存世界书信息" icon="checkmark" variant="secondary" onPress={() => void saveBook()} disabled={!bookName.trim()} loading={saving} />
                 <Text style={styles.sectionTitle}>条目 · {entries.length}</Text>
-              </View>
+              </Card>
             }
-            ListEmptyComponent={<EmptyState title="还没有世界书条目" action={<Button label="新建条目" onPress={() => openEntryEditor()} />} />}
+            ListEmptyComponent={<EmptyState title="还没有世界书条目" action={<Button label="新建条目" icon="add" onPress={() => openEntryEditor()} />} />}
             renderItem={({ item }) => (
-              <Pressable onPress={() => openEntryEditor(item)} style={({ pressed }) => [styles.entryRow, pressed && styles.rowPressed]}>
-                <View style={styles.entryNumber}><Text style={styles.entryNumberText}>{item.uid}</Text></View>
-                <View style={styles.entryText}>
-                  <View style={styles.entryTitleLine}>
+              <Card style={styles.entryRow}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`编辑世界书条目 ${item.name}`}
+                  onPress={() => openEntryEditor(item)}
+                  style={({ pressed }) => [styles.entryMain, pressed && styles.pressed]}
+                >
+                  <View style={styles.entryNumber}><Text style={styles.entryNumberText}>{item.uid}</Text></View>
+                  <View style={styles.entryText}>
                     <Text numberOfLines={1} style={styles.entryName}>{item.name}</Text>
-                    <Switch value={item.isEnabled} onValueChange={(value) => {
-                      void saveWorldInfoEntry({ ...item, worldInfoId: item.worldInfoId, isEnabled: value })
-                        .then((saved) => setEntries((current) => current.map((entry) => entry.id === saved.id ? saved : entry)))
-                        .catch((toggleError) => setError(toggleError instanceof Error ? toggleError.message : String(toggleError)));
-                    }} trackColor={{ false: colors.border, true: colors.primary }} />
+                    <Text numberOfLines={2} style={styles.entryContent}>{item.content || "暂无内容"}</Text>
                   </View>
-                  <Text numberOfLines={2} style={styles.entryContent}>{item.content || "暂无内容"}</Text>
+                </Pressable>
+                <View style={styles.entrySide}>
+                  <Switch value={item.isEnabled} onValueChange={(value) => {
+                    void saveWorldInfoEntry({ ...item, worldInfoId: item.worldInfoId, isEnabled: value })
+                      .then((saved) => setEntries((current) => current.map((entry) => entry.id === saved.id ? saved : entry)))
+                      .catch((toggleError) => setError(toggleError instanceof Error ? toggleError.message : String(toggleError)));
+                  }} trackColor={{ false: colors.border, true: colors.primary }} thumbColor={colors.surface} />
+                  <View style={styles.rowActions}>
+                    <IconButton
+                      label={`导出世界书条目 ${item.name}`}
+                      name="download-outline"
+                      size={18}
+                      tint="muted"
+                      disabled={exporting}
+                      onPress={() => chooseExport([item], `导出条目“${item.name}”`)}
+                    />
+                    <IconButton label="删除世界书条目" name="trash-outline" size={18} tint="muted" onPress={() => removeEntry(item)} />
+                  </View>
                 </View>
-                <View style={styles.rowActions}>
-                  <Pressable accessibilityLabel={`导出世界书条目 ${item.name}`} disabled={exporting} onPress={(event) => { event.stopPropagation(); chooseExport([item], `导出条目“${item.name}”`); }} hitSlop={8} style={styles.iconButton}>
-                    <Ionicons name="download-outline" size={19} color={colors.textMuted} />
-                  </Pressable>
-                  <Pressable accessibilityLabel="删除世界书条目" onPress={(event) => { event.stopPropagation(); removeEntry(item); }} hitSlop={8} style={styles.iconButton}>
-                    <Ionicons name="trash-outline" size={19} color={colors.textMuted} />
-                  </Pressable>
-                </View>
-              </Pressable>
+              </Card>
             )}
           />
         </KeyboardAvoidingView>
@@ -221,13 +240,12 @@ export function WorldInfoScreen() {
 
       <Modal visible={entryEditorVisible} transparent animationType="slide" onRequestClose={() => setEntryEditorVisible(false)}>
         <KeyboardAvoidingView style={styles.modalBackdrop} behavior="height" automaticOffset>
-          <View style={styles.modalBody}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>{editingEntry ? "编辑条目" : "新建条目"}</Text>
-              <Pressable accessibilityLabel="关闭世界书编辑" onPress={() => setEntryEditorVisible(false)} style={styles.iconButton}>
-                <Ionicons name="close" size={24} color={colors.textMuted} />
-              </Pressable>
-            </View>
+          <Sheet style={styles.modalBody}>
+            <SheetHeader
+              title={editingEntry ? "编辑条目" : "新建条目"}
+              subtitle={worldInfo?.name}
+              actions={<IconButton label="关闭世界书编辑" name="close" tint="muted" onPress={() => setEntryEditorVisible(false)} />}
+            />
             <KeyboardAwareScrollView
               style={styles.formScroll}
               keyboardShouldPersistTaps="handled"
@@ -236,18 +254,18 @@ export function WorldInfoScreen() {
               extraKeyboardSpace={spacing.md}
               contentContainerStyle={styles.form}
             >
-              <Field label="条目名称" value={entryName} onChangeText={setEntryName} autoFocus={!editingEntry} />
-              <Field label="条目内容" value={entryContent} onChangeText={setEntryContent} multiline textAlignVertical="top" style={styles.entryInput} placeholder="人物关系、地点规则、时代背景等" />
+              <Field label="条目名称" value={entryName} onChangeText={setEntryName} autoFocus={!editingEntry} returnKeyType="next" />
+              <Field label="条目内容" value={entryContent} onChangeText={setEntryContent} multiline style={styles.entryInput} placeholder="人物关系、地点规则、时代背景等" />
               <View style={styles.switchRow}>
                 <Text style={styles.switchLabel}>启用条目</Text>
-                <Switch value={entryEnabled} onValueChange={setEntryEnabled} trackColor={{ false: colors.border, true: colors.primary }} />
+                <Switch value={entryEnabled} onValueChange={setEntryEnabled} trackColor={{ false: colors.border, true: colors.primary }} thumbColor={colors.surface} />
               </View>
               <View style={styles.modalActions}>
-                <Button label="取消" variant="secondary" onPress={() => setEntryEditorVisible(false)} />
-                <Button label="保存" onPress={() => void saveEntry()} disabled={!entryName.trim()} loading={saving} />
+                <Button label="取消" variant="secondary" style={styles.grow} onPress={() => setEntryEditorVisible(false)} />
+                <Button label="保存" icon="checkmark" style={styles.grow} onPress={() => void saveEntry()} disabled={!entryName.trim()} loading={saving} />
               </View>
             </KeyboardAwareScrollView>
-          </View>
+          </Sheet>
         </KeyboardAvoidingView>
       </Modal>
     </Screen>
@@ -256,33 +274,32 @@ export function WorldInfoScreen() {
 
 const styles = themedStyles((colors) => StyleSheet.create({
   flex: { flex: 1 },
-  headerActions: { flexDirection: "row", alignItems: "center" },
-  iconButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  errorWrap: { paddingHorizontal: spacing.lg, paddingTop: spacing.md },
+  pressed: { opacity: 0.6 },
+  grow: { flex: 1 },
+  errorWrap: { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
   loading: { flex: 1, alignItems: "center", justifyContent: "center" },
-  list: { paddingBottom: spacing.lg },
-  emptyList: { flexGrow: 1 },
-  bookForm: { gap: spacing.md, padding: spacing.lg, paddingBottom: spacing.xl, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+  list: { paddingHorizontal: spacing.lg, paddingBottom: spacing.lg },
+  emptyList: { flexGrow: 1, paddingHorizontal: spacing.lg },
+  rowGap: { height: spacing.md },
+  bookForm: { marginBottom: spacing.md, padding: spacing.lg, gap: spacing.lg },
   bookDescription: { minHeight: 90 },
-  sectionTitle: { color: colors.text, fontSize: 17, fontWeight: "700", marginTop: spacing.sm },
-  entryRow: { minHeight: 90, flexDirection: "row", alignItems: "center", gap: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
-  rowPressed: { backgroundColor: colors.surfaceMuted },
-  entryNumber: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceMuted },
+  sectionTitle: { color: colors.textMuted, fontSize: 13, fontWeight: "600" },
+  entryRow: { flexDirection: "row", alignItems: "center", paddingLeft: spacing.md, paddingRight: spacing.xs },
+  entryMain: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: spacing.md, paddingVertical: spacing.md },
+  entryNumber: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: colors.primarySoft },
   entryNumberText: { color: colors.primary, fontSize: 13, fontWeight: "700" },
   entryText: { flex: 1, minWidth: 0, gap: spacing.xs },
-  rowActions: { flexDirection: "row", alignItems: "center" },
-  entryTitleLine: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  entryName: { flex: 1, color: colors.text, fontSize: 15, fontWeight: "700" },
+  entryName: { color: colors.text, fontSize: 15, fontWeight: "700" },
   entryContent: { color: colors.textMuted, fontSize: 13, lineHeight: 19 },
+  entrySide: { alignItems: "flex-end", gap: spacing.xs },
+  rowActions: { flexDirection: "row", alignItems: "center" },
   modalBackdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: colors.overlay },
-  modalBody: { maxHeight: "88%", padding: spacing.lg, borderTopLeftRadius: radius.md, borderTopRightRadius: radius.md, backgroundColor: colors.background },
-  modalHeader: { minHeight: 52, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  modalTitle: { color: colors.text, fontSize: 20, fontWeight: "700" },
+  modalBody: { maxHeight: "90%", paddingBottom: spacing.lg },
   // 父层只有 maxHeight，ScrollView 默认不收缩会把超出部分顶出可视区且滚不动，必须允许它收缩。
   formScroll: { flexShrink: 1 },
-  form: { gap: spacing.lg, paddingVertical: spacing.sm },
-  entryInput: { minHeight: 190 },
-  switchRow: { minHeight: 50, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  form: { gap: spacing.lg, paddingHorizontal: spacing.lg, paddingTop: spacing.md },
+  entryInput: { minHeight: 220 },
+  switchRow: { minHeight: 50, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: spacing.md },
   switchLabel: { color: colors.text, fontSize: 15, fontWeight: "600" },
-  modalActions: { flexDirection: "row", justifyContent: "flex-end", gap: spacing.sm },
+  modalActions: { flexDirection: "row", gap: spacing.sm },
 }));

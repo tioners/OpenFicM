@@ -222,6 +222,7 @@ export function AgentQuestionSheet({
     <Modal visible transparent animationType="slide" onRequestClose={onCancel}>
       <View style={styles.questionBackdrop}>
         <View style={styles.questionSheet}>
+          <View style={styles.grabber} />
           <View style={styles.questionHeader}>
             <View style={styles.questionHeaderIcon}>
               <Ionicons name="help-circle-outline" size={21} color={colors.primary} />
@@ -376,11 +377,12 @@ const styles = themedStyles((colors) => StyleSheet.create({
   payloadLabel: { color: colors.textMuted, fontSize: 11, fontWeight: "700" },
   payloadText: { color: colors.text, fontSize: 12, lineHeight: 18 },
   questionBackdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: colors.overlay },
+  grabber: { alignSelf: "center", width: 36, height: 5, borderRadius: 3, marginTop: spacing.sm, marginBottom: spacing.xs, backgroundColor: colors.border },
   questionSheet: {
     maxHeight: "92%",
-    borderTopLeftRadius: radius.md,
-    borderTopRightRadius: radius.md,
-    backgroundColor: colors.background,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    backgroundColor: colors.surface,
   },
   questionHeader: {
     minHeight: 66,

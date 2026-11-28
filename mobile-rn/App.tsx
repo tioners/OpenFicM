@@ -37,15 +37,19 @@ function MainTabs() {
           headerShown: false,
           tabBarActiveTintColor: colors.primary,
           tabBarInactiveTintColor: colors.textMuted,
+          // iOS 风格的标签栏：细、图标在上、文字 10pt；键盘弹出时整体让位。
           tabBarStyle: {
             backgroundColor: colors.surface,
             borderTopColor: colors.border,
-            height: 58 + insets.bottom,
-            paddingBottom: Math.max(insets.bottom, 5),
-            paddingTop: 4,
+            borderTopWidth: StyleSheet.hairlineWidth,
+            height: 50 + insets.bottom,
+            paddingBottom: Math.max(insets.bottom, 6),
+            paddingTop: 6,
           },
           tabBarHideOnKeyboard: true,
-          tabBarLabelStyle: { fontSize: 11 },
+          tabBarLabelStyle: { fontSize: 10, fontWeight: "600" },
+          tabBarLabelPosition: "below-icon",
+          tabBarIconStyle: { marginTop: 0 },
           tabBarIcon: ({ color, size }) => {
             const icons: Record<keyof RootTabParamList, keyof typeof Ionicons.glyphMap> = {
               Projects: "library-outline",
@@ -200,6 +204,8 @@ function RuntimeResourceGate() {
   }
 
   // 导航容器自己也画背景：不给它暗色主题时，切页会闪一下系统白底。
+  // 注意：不要在这里给容器加 `key={scheme}`——那会整棵重挂导航树，主题一换就被弹回
+  // 书架标签、设置页二级菜单全部丢失。页面各自通过 `useResolvedScheme()` 订阅重渲染。
   const baseTheme = scheme === "dark" ? DarkTheme : DefaultTheme;
   const navigationTheme = {
     ...baseTheme,

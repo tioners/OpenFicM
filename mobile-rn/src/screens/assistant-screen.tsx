@@ -22,7 +22,7 @@ import { buildExecutionRecordMessage, summarizeExecutionRecord } from "@/agent/e
 import { AgentQuestionSheet, AgentTraceView } from "@/components/agent-run-view";
 import { MessageActionBar } from "@/components/message-action-bar";
 import { MarkdownView } from "@/components/markdown-view";
-import { Button, EmptyState, ErrorNotice, Header, Screen, SheetBackdrop } from "@/components/ui";
+import { Button, Card, EmptyState, ErrorNotice, Header, IconButton, Screen, Sheet, SheetBackdrop, SheetHeader } from "@/components/ui";
 import { StyleProfilePickerSheet } from "@/components/style-profile-picker";
 import { styleProfileLabel } from "@/lib/style-label";
 import {
@@ -54,7 +54,7 @@ import type { RootTabParamList } from "@/navigation/types";
 import { getAgentDefinitions } from "@/settings/config";
 import { listStyleProfileOptions, type StyleProfileOption } from "@/style/profile-options";
 import { useAppStore } from "@/store/app-store";
-import { colors, radius, spacing } from "@/theme";
+import { colors, radius, spacing, useResolvedScheme } from "@/theme";
 import { themedStyles } from "@/themed-styles";
 import type {
   AgentClarificationRequest,
@@ -238,11 +238,16 @@ export function AssistantScreen() {
   const progressMessageRef = useRef<ChatMessage | null>(null);
   const questionResolverRef = useRef<((response: AgentClarificationResponse) => void) | null>(null);
   // 滚动状态：loadedProjectRef 区分“首次进入作品”和“回到页面/任务完成的静默刷新”；
-  // pinToBottomRef 是“内容布局完成后定位到底部”的一次性标记，由 onContentSizeChange 消费。
+  // atBottomRef 记录用户是否停留在最新消息处，运行中的自动跟随只在此时生效。
   const loadedProjectRef = useRef<string | null>(null);
   const atBottomRef = useRef(true);
-  const pinToBottomRef = useRef(true);
   const providerById = useMemo(() => new Map(providers.map((provider) => [provider.id, provider])), [providers]);
+  // 订阅明暗：消息气泡、图标和输入框都按当前配色重渲染。
+  useResolvedScheme();
+  // 消息列表用倒序（inverted）渲染：偏移 0 就是最新消息，进入对话、切换对话、
+  // 新消息到达时天然停在底部，不需要"等内容布局完再 scrollToEnd"——那条路在长对话里
+  // 会被 FlatList 的估算高度骗到，定位到一半，看起来就是"停在开头翻不到最新"。
+  const reversedMessages = useMemo(() => [...messages].reverse(), [messages]);
 
   const cancelPendingQuestion = useCallback(() => {
     const resolver = questionResolverRef.current;
@@ -251,28 +256,21 @@ export function AssistantScreen() {
     resolver?.({ answers: [], cancelled: true });
   }, []);
 
-  // 长对话滚动：只有主动定位（进入、切换会话、发送、点“回到最新消息”）才强制到底部；
+  // 长对话滚动：只有主动定位（发送、点“回到最新消息”）才强制到底部；
   // 智能体运行中的自动跟随仅在用户已停留在底部时生效，翻阅历史时绝不抢滚动位置。
   const scrollToBottom = useCallback((animated: boolean) => {
-    pinToBottomRef.current = true;
     atBottomRef.current = true;
     setShowJumpToBottom(false);
-    requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated }));
+    // 倒序列表的偏移 0 就是最新消息。
+    requestAnimationFrame(() => listRef.current?.scrollToOffset({ offset: 0, animated }));
   }, []);
 
   const handleListScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-    // 距底部 120px 以内视为“在底部”，跟随滚动只在这个范围内生效。
-    const atBottom = contentSize.height - contentOffset.y - layoutMeasurement.height <= 120;
+    // 倒序列表里偏移为负表示向旧消息方向滚动，距底部 120px 以内视为“在底部”。
+    const distanceFromBottom = Math.max(0, -event.nativeEvent.contentOffset.y);
+    const atBottom = distanceFromBottom <= 120;
     atBottomRef.current = atBottom;
-    if (!atBottom) pinToBottomRef.current = false;
     setShowJumpToBottom(!atBottom);
-  }, []);
-
-  const handleListContentSizeChange = useCallback(() => {
-    if (!pinToBottomRef.current) return;
-    pinToBottomRef.current = false;
-    listRef.current?.scrollToEnd({ animated: false });
   }, []);
 
   const load = useCallback(async () => {
@@ -293,7 +291,6 @@ export function AssistantScreen() {
       setSelection(null);
       setLiveTrace(null);
       loadedProjectRef.current = null;
-      pinToBottomRef.current = true;
       atBottomRef.current = true;
       setShowJumpToBottom(false);
       cancelPendingQuestion();
@@ -304,7 +301,6 @@ export function AssistantScreen() {
     // 否则 FlatList 被卸载重建，长对话每次都会被顶回顶部。
     if (loadedProjectRef.current !== projectId) {
       setLoading(true);
-      pinToBottomRef.current = true;
       atBottomRef.current = true;
       setShowJumpToBottom(false);
     }
@@ -370,11 +366,8 @@ export function AssistantScreen() {
       setSessions(nextSessions);
       setActiveSession(nextSession);
       setMessages(nextMessages);
-      if (loadedProjectRef.current !== projectId) {
-        // 进入作品时定位到最新消息，而不是停在最早的历史。
-        loadedProjectRef.current = projectId;
-        scrollToBottom(false);
-      }
+      // 进入作品时列表是全新挂载的倒序列表，天然停在最新消息，不需要再手动定位。
+      loadedProjectRef.current = projectId;
       const lastFailed = [...nextMessages].reverse().find((message) => message.role === "assistant" && (message.metadata?.taskStatus === "failed" || message.metadata?.agentTrace?.status === "error"));
       setRetryRequest(lastFailed ? retryRequestForMessage(lastFailed, nextMessages, nextSession, nextSelection, activeAgent?.id ?? null) : null);
       setModels(nextModels);
@@ -394,7 +387,7 @@ export function AssistantScreen() {
     } finally {
       if (loadRequestRef.current === requestId) setLoading(false);
     }
-  }, [cancelPendingQuestion, projectId, scrollToBottom]);
+  }, [cancelPendingQuestion, projectId]);
 
   useEffect(() => {
     // 切换作品：中止还在运行的智能体，避免它继续弹旧作品的审批框、消耗预算或写旧作品。
@@ -818,79 +811,74 @@ export function AssistantScreen() {
       if (isCurrentRequest()) setSending(false);
     }
   };
-  if (!projectId) return <Screen><EmptyState title="请先从书架选择一部作品" /></Screen>;
-  if (loading) return <Screen><Header title="创作助手" /><View style={styles.loading}><ActivityIndicator color={colors.primary} /></View></Screen>;
+  if (!projectId) return <Screen><Header title="助手" /><EmptyState title="请先从书架选择一部作品" /></Screen>;
+  if (loading) return <Screen><Header title="助手" subtitle="正在打开对话…" /><View style={styles.loading}><ActivityIndicator color={colors.primary} /></View></Screen>;
 
   return (
     <Screen>
       <Header
-        title="创作助手"
-        action={
-          <View style={styles.headerActions}>
-            <Pressable accessibilityLabel="新建对话" disabled={sending} onPress={() => void newSession()} style={styles.iconButton}>
-              <Ionicons name="create-outline" size={22} color={colors.primary} />
-            </Pressable>
-            <Pressable accessibilityLabel="管理对话" disabled={sending} onPress={() => setSessionPickerVisible(true)} style={styles.iconButton}>
-              <Ionicons name="chatbubbles-outline" size={22} color={colors.primary} />
-            </Pressable>
-          </View>
-        }
+        title="助手"
+        subtitle={`${project?.title ?? "当前作品"} · ${activeAgentName}`}
+        action={(
+          <>
+            <IconButton label="新建对话" name="add" disabled={sending} onPress={() => void newSession()} />
+            <IconButton label="管理对话" name="chatbubbles-outline" disabled={sending} onPress={() => setSessionPickerVisible(true)} />
+          </>
+        )}
       />
       <View style={styles.contextBar}>
-        <View style={styles.projectContext}>
-          <Ionicons name="book-outline" size={19} color={colors.primary} />
-          <View style={styles.projectCopy}>
-            <Text style={styles.projectTitle} numberOfLines={1}>{project?.title ?? "当前作品"}</Text>
-            <Text style={styles.agentLabel} numberOfLines={1}>{activeAgentName} 主智能体</Text>
-          </View>
-        </View>
+        <Pressable accessibilityRole="button" accessibilityLabel="切换对话" disabled={sending} onPress={() => setSessionPickerVisible(true)} style={styles.chip}>
+          <Ionicons name="chatbubble-ellipses-outline" size={16} color={colors.textMuted} />
+          <Text style={styles.chipText} numberOfLines={1}>{activeSession?.title ?? "新对话"}</Text>
+          <Ionicons name="chevron-down" size={14} color={colors.textMuted} />
+        </Pressable>
         <Pressable
-          accessibilityLabel="切换助手模型"
+          accessibilityRole="button"
+          accessibilityLabel={`切换助手模型，当前 ${selection?.model.name ?? "未选择"}`}
           disabled={!models.length || sending}
           onPress={() => setModelPickerVisible(true)}
-          style={styles.modelSelector}
+          style={[styles.chip, styles.chipFixed]}
         >
-          <Ionicons name="hardware-chip-outline" size={17} color={selection ? colors.primary : colors.textMuted} />
-          <Text style={[styles.modelSelectorText, !selection && styles.mutedText]} numberOfLines={1}>
+          <Ionicons name="hardware-chip-outline" size={16} color={selection ? colors.primary : colors.textMuted} />
+          <Text style={[styles.chipText, styles.chipTextFixed, !selection && styles.mutedText]} numberOfLines={1}>
             {selection?.model.name ?? "选择模型"}
           </Text>
-          <Ionicons name="chevron-down" size={16} color={colors.textMuted} />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`切换创作文风，当前 ${activeStyleProfile ? styleProfileLabel(activeStyleProfile) : "不使用创作文风"}`}
+          disabled={sending || updatingStyle}
+          onPress={() => setStylePickerVisible(true)}
+          style={[styles.chip, styles.chipCompact]}
+        >
+          {updatingStyle ? (
+            <ActivityIndicator size="small" color={colors.primary} />
+          ) : (
+            <Ionicons name="color-wand-outline" size={16} color={activeStyleProfile ? colors.primary : colors.textMuted} />
+          )}
+          <Text style={[styles.chipText, activeStyleProfile ? styles.chipTextActive : styles.mutedText]} numberOfLines={1}>
+            {activeStyleProfile ? "文风" : "无文风"}
+          </Text>
         </Pressable>
       </View>
-      <Pressable
-        accessibilityRole="button"
-        disabled={sending || updatingStyle}
-        onPress={() => setStylePickerVisible(true)}
-        style={styles.styleSelector}
-      >
-        {updatingStyle ? (
-          <ActivityIndicator size="small" color={colors.primary} />
-        ) : (
-          <Ionicons name="color-wand-outline" size={17} color={activeStyleProfile ? colors.primary : colors.textMuted} />
-        )}
-        <Text style={[styles.styleSelectorText, activeStyleProfile && styles.styleSelectorTextActive]} numberOfLines={1}>
-          {activeStyleProfile ? styleProfileLabel(activeStyleProfile) : "不使用创作文风"}
-        </Text>
-        <Ionicons name="chevron-down" size={16} color={colors.textMuted} />
-      </Pressable>
-      <Pressable accessibilityRole="button" disabled={sending} onPress={() => setSessionPickerVisible(true)} style={styles.sessionSelector}>
-        <Ionicons name="chatbubble-outline" size={17} color={colors.textMuted} />
-        <Text style={styles.sessionTitle} numberOfLines={1}>{activeSession?.title ?? "新对话"}</Text>
-        <Text style={styles.sessionTime}>{activeSession ? formatSessionTime(activeSession.updatedAt) : ""}</Text>
-        <Ionicons name="chevron-down" size={16} color={colors.textMuted} />
-      </Pressable>
       <KeyboardAvoidingView style={styles.flex} behavior="height" automaticOffset>
         <View style={styles.flex}>
           <FlatList
+            // 切换对话时整体重建：不同对话的消息数量差异很大，不重建的话旧的滚动偏移
+            // 会落到新对话的中间位置。
+            key={activeSession?.id ?? "assistant-empty-session"}
             ref={listRef}
+            inverted
             style={styles.flex}
-            data={messages}
+            data={reversedMessages}
             keyExtractor={(item) => item.id}
             contentContainerStyle={messages.length ? styles.messages : styles.emptyMessages}
             onScroll={handleListScroll}
             scrollEventThrottle={16}
-            onContentSizeChange={handleListContentSizeChange}
-            ListFooterComponent={liveTrace ? (
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            // 倒序列表里 Header 渲染在视觉上的"最下方"，也就是最后一条消息之后。
+            ListHeaderComponent={liveTrace ? (
               <View style={styles.liveTrace}>
                 <AgentTraceView trace={liveTrace} defaultExpanded />
               </View>
@@ -900,44 +888,54 @@ export function AssistantScreen() {
             ) : (
               <EmptyState title="请先配置供应商并添加模型" action={<Button label="打开模型设置" onPress={() => navigation.navigate("Settings")} />} />
             )}
-            renderItem={({ item }) => (
-              <View style={[styles.message, item.role === "user" ? styles.userMessage : styles.assistantMessage]}>
-                {(() => {
-                  const messageRetry = retryRequestForMessage(item, messages, activeSession, selection, activeAgentId);
-                  const failed = item.role === "assistant" && (item.metadata?.taskStatus === "failed" || item.metadata?.agentTrace?.status === "error");
-                  return (
-                    <>
-                <View style={styles.messageHeader}>
-                  <Text style={styles.messageRole}>{item.role === "user" ? "你" : "OpenFicM"}</Text>
-                  {item.role === "user" ? (
-                    <Pressable accessibilityLabel="编辑这条消息" disabled={sending} onPress={() => beginEditMessage(item)} style={styles.messageEditButton}>
-                      <Ionicons name="create-outline" size={17} color={colors.primary} />
+            renderItem={({ item }) => {
+              const messageRetry = retryRequestForMessage(item, messages, activeSession, selection, activeAgentId);
+              const failed = item.role === "assistant" && (item.metadata?.taskStatus === "failed" || item.metadata?.agentTrace?.status === "error");
+              if (item.role === "user") {
+                return (
+                  <View style={styles.userMessage}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="编辑这条消息"
+                      disabled={sending}
+                      onPress={() => beginEditMessage(item)}
+                      style={({ pressed }) => [styles.userBubble, pressed && styles.pressed]}
+                    >
+                      <Text selectable style={styles.userBubbleText}>{item.content}</Text>
+                    </Pressable>
+                    <Pressable accessibilityRole="button" accessibilityLabel="编辑这条消息" disabled={sending} onPress={() => beginEditMessage(item)} hitSlop={6} style={styles.messageEditButton}>
+                      <Ionicons name="create-outline" size={14} color={colors.textMuted} />
                       <Text style={styles.messageEditText}>编辑</Text>
                     </Pressable>
-                  ) : null}
-                </View>
-                {item.metadata?.agentTrace ? (
-                  <AgentTraceView
-                    trace={item.metadata.agentTrace}
-                    onRetry={failed && messageRetry ? () => void send(messageRetry) : undefined}
-                    retryDisabled={sending}
-                  />
-                ) : failed ? (
-                  <View style={styles.failureCard}>
-                    <Text style={styles.failureTitle}>执行失败</Text>
-                    {messageRetry ? (
-                      <Pressable accessibilityRole="button" disabled={sending} onPress={() => void send(messageRetry)} style={[styles.failureRetry, sending && styles.failureRetryDisabled]}>
-                        <Ionicons name="refresh-outline" size={17} color={colors.danger} />
-                        <Text style={styles.failureRetryText}>{sending ? "处理中" : "重试"}</Text>
-                      </Pressable>
-                    ) : null}
                   </View>
-                ) : null}
-                {failed ? (() => {
-                  // 重试前先让用户知道会带回哪些步骤：已完成的不会重做，结果未知的会先核对。
-                  const record = summarizeExecutionRecord(item.metadata?.agentTrace);
-                  if (!record.completed.length && !record.unfinished.length) return null;
-                  return (
+                );
+              }
+              const record = failed ? summarizeExecutionRecord(item.metadata?.agentTrace) : null;
+              return (
+                <View style={styles.assistantMessage}>
+                  {item.metadata?.agentTrace ? (
+                    <AgentTraceView
+                      trace={item.metadata.agentTrace}
+                      onRetry={failed && messageRetry ? () => void send(messageRetry) : undefined}
+                      retryDisabled={sending}
+                    />
+                  ) : null}
+                  {failed && !item.metadata?.agentTrace ? (
+                    <Card style={styles.failureCard}>
+                      <View style={styles.failureRow}>
+                        <View style={styles.failureIcon}><Ionicons name="alert-circle" size={18} color={colors.danger} /></View>
+                        <View style={styles.failureCopy}>
+                          <Text style={styles.failureTitle}>执行失败</Text>
+                          <Text style={styles.failureText}>点“重试”会接着之前的进度继续</Text>
+                        </View>
+                        {messageRetry ? (
+                          <Button label="重试" size="small" variant="secondary" onPress={() => void send(messageRetry)} disabled={sending} />
+                        ) : null}
+                      </View>
+                    </Card>
+                  ) : null}
+                  {/* 重试前先让用户知道会带回哪些步骤：已完成的不会重做，结果未知的会先核对。 */}
+                  {record && (record.completed.length || record.unfinished.length) ? (
                     <Text style={styles.executionRecordHint}>
                       {`已保留 ${record.completed.length} 个已完成步骤，重试时会带给助手，不会重复执行`}
                       {record.unfinished.length
@@ -945,28 +943,24 @@ export function AssistantScreen() {
                         : ""}
                       。
                     </Text>
-                  );
-                })() : null}
-                {item.role === "assistant" ? (
-                  // 助手回复按 Markdown 渲染；用户消息保持纯文本，避免把 "1. " 这类输入擅自变成列表。
-                  item.content.trim()
-                    ? <MarkdownView content={item.content} />
-                    : <Text selectable style={styles.messageText}>{item.content}</Text>
-                ) : (
-                  <Text selectable style={styles.messageText}>{item.content}</Text>
-                )}
-                {failed && item.metadata?.errorDetail ? <ErrorDetails detail={item.metadata.errorDetail} /> : null}
-                {item.role === "assistant" && messageRetry ? (
-                  <MessageActionBar content={item.content} onRetry={() => void send(messageRetry)} retryDisabled={sending} />
-                ) : null}
-                    </>
-                  );
-                })()}
-              </View>
-            )}
+                  ) : null}
+                  {/* 助手回复按 Markdown 渲染；用户消息保持纯文本，避免把 "1. " 这类输入擅自变成列表。 */}
+                  {item.content.trim() ? <MarkdownView content={item.content} /> : <Text selectable style={styles.messageText}>{item.content}</Text>}
+                  {failed && item.metadata?.errorDetail ? <ErrorDetails detail={item.metadata.errorDetail} /> : null}
+                  {messageRetry ? (
+                    <MessageActionBar content={item.content} onRetry={() => void send(messageRetry)} retryDisabled={sending} />
+                  ) : null}
+                </View>
+              );
+            }}
           />
           {showJumpToBottom ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="回到最新消息" onPress={() => scrollToBottom(true)} style={styles.jumpToBottom}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="回到最新消息"
+              onPress={() => scrollToBottom(true)}
+              style={({ pressed }) => [styles.jumpToBottom, pressed && styles.pressed]}
+            >
               <Ionicons name="arrow-down" size={22} color={colors.primary} />
             </Pressable>
           ) : null}
@@ -976,7 +970,7 @@ export function AssistantScreen() {
           {plan.length ? (
             <Pressable accessibilityRole="button" onPress={() => setPlanExpanded((value) => !value)} style={styles.planBar}>
               <View style={styles.planHeader}>
-                <Ionicons name="list-outline" size={17} color={colors.primary} />
+                <Ionicons name="list-outline" size={16} color={colors.primary} />
                 <Text style={styles.planTitle} numberOfLines={1}>
                   任务计划 · {planProgress(plan)}
                   {planExpanded ? "" : `　${plan.find((todo) => todo.status === "in_progress")?.content ?? ""}`}
@@ -1000,13 +994,14 @@ export function AssistantScreen() {
               {attachments.map((attachment) => (
                 <Pressable
                   key={attachment.id}
+                  accessibilityRole="button"
                   accessibilityLabel={`移除附件 ${attachment.fileName}`}
                   onPress={() => removeAttachment(attachment)}
                   style={styles.attachmentChip}
                 >
                   <Ionicons name="document-text-outline" size={15} color={colors.primary} />
                   <Text style={styles.attachmentName} numberOfLines={1}>{attachment.fileName}</Text>
-                  <Ionicons name="close" size={15} color={colors.textMuted} />
+                  <Ionicons name="close" size={14} color={colors.textMuted} />
                 </Pressable>
               ))}
             </View>
@@ -1014,37 +1009,43 @@ export function AssistantScreen() {
           {editingMessageId ? (
             <View style={styles.editingBanner}>
               <View style={styles.editingCopy}>
-                <Ionicons name="create-outline" size={17} color={colors.primary} />
-                <Text style={styles.editingText}>正在编辑之前的发言</Text>
+                <Ionicons name="create-outline" size={16} color={colors.primary} />
+                <Text style={styles.editingText}>正在编辑之前的发言，发送后会从这条消息重新开始</Text>
               </View>
-              <Pressable accessibilityLabel="取消编辑" onPress={cancelMessageEdit} style={styles.iconButton}>
-                <Ionicons name="close" size={20} color={colors.textMuted} />
+              <Pressable accessibilityRole="button" accessibilityLabel="取消编辑" onPress={cancelMessageEdit} hitSlop={6} style={styles.iconButton}>
+                <Ionicons name="close-circle" size={20} color={colors.textMuted} />
               </Pressable>
             </View>
           ) : null}
           <View style={styles.composerRow}>
+            <View style={styles.composerField}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="添加附件"
+                disabled={sending || attaching || !activeSessionId}
+                onPress={() => void addAttachment()}
+                style={styles.attachButton}
+              >
+                {attaching
+                  ? <ActivityIndicator size="small" color={colors.primary} />
+                  : <Ionicons name="add-circle-outline" size={26} color={colors.textMuted} />}
+              </Pressable>
+              <TextInput
+                ref={composerRef}
+                value={input}
+                onChangeText={setInput}
+                style={styles.composerInput}
+                placeholder={editingMessageId ? "修改后重新发送" : "输入创作任务"}
+                placeholderTextColor={colors.textMuted}
+                selectionColor={colors.primary}
+                cursorColor={colors.primary}
+                editable={!sending}
+                multiline
+                maxLength={12000}
+              />
+            </View>
             <Pressable
-              accessibilityLabel="添加附件"
-              disabled={sending || attaching || !activeSessionId}
-              onPress={() => void addAttachment()}
-              style={[styles.attachButton, (sending || !activeSessionId) && styles.sendDisabled]}
-            >
-              {attaching
-                ? <ActivityIndicator size="small" color={colors.primary} />
-                : <Ionicons name="attach" size={24} color={colors.primary} />}
-            </Pressable>
-            <TextInput
-              ref={composerRef}
-              value={input}
-              onChangeText={setInput}
-              style={styles.composerInput}
-              placeholder={editingMessageId ? "修改后重新发送" : "输入创作任务"}
-              placeholderTextColor={colors.textMuted}
-              editable={!sending}
-              multiline
-              maxLength={12000}
-            />
-            <Pressable
+              accessibilityRole="button"
               accessibilityLabel={sending ? "停止生成" : editingMessageId ? "重发编辑后的消息" : "发送"}
               disabled={sending ? false : !selection || !input.trim()}
               onPress={() => {
@@ -1065,19 +1066,17 @@ export function AssistantScreen() {
 
       <Modal visible={sessionPickerVisible} transparent animationType="slide" onRequestClose={() => setSessionPickerVisible(false)}>
         <SheetBackdrop onPress={() => setSessionPickerVisible(false)}>
-          <View style={styles.sheet}>
-            <View style={styles.sheetHeader}>
-              <View style={styles.sheetTitleWrap}>
-                <Text style={styles.sheetTitle} numberOfLines={1}>{project?.title ?? "当前作品"}</Text>
-                <Text style={styles.sheetSubtitle}>{sessions.length} 个对话</Text>
-              </View>
-              <Pressable accessibilityLabel="新建对话" onPress={() => void newSession()} style={styles.iconButton}>
-                <Ionicons name="add" size={25} color={colors.primary} />
-              </Pressable>
-              <Pressable accessibilityLabel="关闭对话列表" onPress={() => setSessionPickerVisible(false)} style={styles.iconButton}>
-                <Ionicons name="close" size={24} color={colors.textMuted} />
-              </Pressable>
-            </View>
+          <Sheet style={styles.sheet}>
+            <SheetHeader
+              title={project?.title ?? "当前作品"}
+              subtitle={`${sessions.length} 个对话 · 助手数据按作品隔离`}
+              actions={(
+                <>
+                  <IconButton label="新建对话" name="add" onPress={() => void newSession()} />
+                  <IconButton label="关闭对话列表" name="close" tint="muted" onPress={() => setSessionPickerVisible(false)} />
+                </>
+              )}
+            />
             <FlatList
               data={sessions}
               keyExtractor={(item) => item.id}
@@ -1088,64 +1087,66 @@ export function AssistantScreen() {
                 const sessionModel = models.find((model) => model.id === sessionModelId);
                 const selected = item.id === activeSession?.id;
                 return (
-                  <Pressable onPress={() => void switchSession(item)} style={[styles.sheetRow, selected && styles.sheetRowActive]}>
-                    <Ionicons name={selected ? "radio-button-on" : "radio-button-off"} size={20} color={selected ? colors.primary : colors.textMuted} />
-                    <View style={styles.sheetRowText}>
-                      <Text style={styles.sheetRowTitle} numberOfLines={1}>{item.title}</Text>
-                      <Text style={styles.sheetRowMeta} numberOfLines={1}>{sessionModel?.name ?? "未选择模型"} · {formatSessionTime(item.updatedAt)}</Text>
-                    </View>
-                    <Pressable accessibilityLabel={`删除对话 ${item.title}`} onPress={(event) => { event.stopPropagation(); confirmDeleteSession(item); }} style={styles.iconButton}>
-                      <Ionicons name="trash-outline" size={19} color={colors.danger} />
+                  <View style={styles.sheetRowWrap}>
+                    <Pressable onPress={() => void switchSession(item)} style={({ pressed }) => [styles.sheetRow, pressed && styles.pressed]}>
+                      <View style={styles.sheetRowText}>
+                        <Text style={[styles.sheetRowTitle, selected && styles.sheetRowTitleActive]} numberOfLines={1}>{item.title}</Text>
+                        <Text style={styles.sheetRowMeta} numberOfLines={1}>{sessionModel?.name ?? "未选择模型"} · {formatSessionTime(item.updatedAt)}</Text>
+                      </View>
+                      {selected ? <Ionicons name="checkmark-circle" size={22} color={colors.primary} /> : null}
                     </Pressable>
-                  </Pressable>
+                    <Pressable accessibilityRole="button" accessibilityLabel={`删除对话 ${item.title}`} onPress={() => confirmDeleteSession(item)} hitSlop={8} style={styles.sheetRowAction}>
+                      <Ionicons name="trash-outline" size={18} color={colors.textMuted} />
+                    </Pressable>
+                  </View>
                 );
               }}
             />
-          </View>
+          </Sheet>
         </SheetBackdrop>
       </Modal>
 
       <Modal visible={modelPickerVisible} transparent animationType="slide" onRequestClose={() => setModelPickerVisible(false)}>
         <SheetBackdrop onPress={() => setModelPickerVisible(false)}>
-          <View style={styles.sheet}>
-            <View style={styles.sheetHeader}>
-              <View style={styles.sheetTitleWrap}>
-                <Text style={styles.sheetTitle}>选择模型</Text>
-                <Text style={styles.sheetSubtitle}>仅用于当前对话</Text>
-              </View>
-              <Pressable accessibilityLabel="关闭模型列表" onPress={() => setModelPickerVisible(false)} style={styles.iconButton}>
-                <Ionicons name="close" size={24} color={colors.textMuted} />
-              </Pressable>
-            </View>
+          <Sheet style={styles.sheet}>
+            <SheetHeader
+              title="选择模型"
+              subtitle="只用于当前对话，不影响其它对话和默认模型"
+              actions={<IconButton label="关闭模型列表" name="close" tint="muted" onPress={() => setModelPickerVisible(false)} />}
+            />
             <FlatList
               data={models}
               keyExtractor={(item) => item.id}
               style={styles.sheetListScroll}
               contentContainerStyle={styles.sheetList}
               ListHeaderComponent={
-                <Pressable onPress={() => void chooseModel(null)} style={[styles.sheetRow, activeSession?.modelId === null && styles.sheetRowActive]}>
-                  <Ionicons name={activeSession?.modelId === null ? "radio-button-on" : "radio-button-off"} size={20} color={activeSession?.modelId === null ? colors.primary : colors.textMuted} />
-                  <View style={styles.sheetRowText}>
-                    <Text style={styles.sheetRowTitle}>跟随主智能体或全局模型</Text>
-                    <Text style={styles.sheetRowMeta}>{models.find((model) => model.id === defaultModelId)?.name ?? "尚未设置默认模型"}</Text>
-                  </View>
-                </Pressable>
+                <View style={styles.sheetRowWrap}>
+                  <Pressable onPress={() => void chooseModel(null)} style={({ pressed }) => [styles.sheetRow, pressed && styles.pressed]}>
+                    <View style={styles.sheetRowText}>
+                      <Text style={styles.sheetRowTitle} numberOfLines={1}>跟随主智能体或全局模型</Text>
+                      <Text style={styles.sheetRowMeta} numberOfLines={1}>{models.find((model) => model.id === defaultModelId)?.name ?? "尚未设置默认模型"}</Text>
+                    </View>
+                    {activeSession?.modelId === null ? <Ionicons name="checkmark-circle" size={22} color={colors.primary} /> : null}
+                  </Pressable>
+                </View>
               }
               renderItem={({ item }) => {
                 const selected = activeSession?.modelId === item.id;
                 const provider = providerById.get(item.providerId);
                 return (
-                  <Pressable onPress={() => void chooseModel(item.id)} style={[styles.sheetRow, selected && styles.sheetRowActive]}>
-                    <Ionicons name={selected ? "radio-button-on" : "radio-button-off"} size={20} color={selected ? colors.primary : colors.textMuted} />
-                    <View style={styles.sheetRowText}>
-                      <Text style={styles.sheetRowTitle} numberOfLines={1}>{item.name}</Text>
-                      <Text style={styles.sheetRowMeta} numberOfLines={1}>{provider?.name ?? "未知供应商"} · {item.modelId}</Text>
-                    </View>
-                  </Pressable>
+                  <View style={styles.sheetRowWrap}>
+                    <Pressable onPress={() => void chooseModel(item.id)} style={({ pressed }) => [styles.sheetRow, pressed && styles.pressed]}>
+                      <View style={styles.sheetRowText}>
+                        <Text style={[styles.sheetRowTitle, selected && styles.sheetRowTitleActive]} numberOfLines={1}>{item.name}</Text>
+                        <Text style={styles.sheetRowMeta} numberOfLines={1}>{provider?.name ?? "未知供应商"} · {item.modelId}</Text>
+                      </View>
+                      {selected ? <Ionicons name="checkmark-circle" size={22} color={colors.primary} /> : null}
+                    </Pressable>
+                  </View>
                 );
               }}
             />
-          </View>
+          </Sheet>
         </SheetBackdrop>
       </Modal>
       <StyleProfilePickerSheet
@@ -1167,67 +1168,41 @@ export function AssistantScreen() {
 
 const styles = themedStyles((colors) => StyleSheet.create({
   flex: { flex: 1 },
+  pressed: { opacity: 0.6 },
   loading: { flex: 1, alignItems: "center", justifyContent: "center" },
-  headerActions: { flexDirection: "row", alignItems: "center" },
-  iconButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  contextBar: {
-    minHeight: 50,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.md,
-    paddingHorizontal: spacing.lg,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  projectContext: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  projectCopy: { flex: 1, minWidth: 0, gap: 2 },
-  projectTitle: { flex: 1, color: colors.text, fontSize: 15, fontWeight: "700" },
-  agentLabel: { color: colors.textMuted, fontSize: 11 },
-  modelSelector: {
-    maxWidth: "48%",
-    minHeight: 44,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "flex-end",
-    gap: spacing.xs,
-  },
-  modelSelectorText: { flexShrink: 1, color: colors.primary, fontSize: 13, fontWeight: "700" },
   mutedText: { color: colors.textMuted },
-  styleSelector: {
-    minHeight: 42,
+  iconButton: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
+  // 顶部的三个胶囊：当前对话 / 当前模型 / 创作文风。合并在一行里，不再堆三条横栏。
+  contextBar: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.lg, paddingBottom: spacing.md },
+  chip: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 38,
     flexDirection: "row",
     alignItems: "center",
-    gap: spacing.sm,
-    paddingHorizontal: spacing.lg,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
+    gap: 6,
+    paddingLeft: spacing.md,
+    paddingRight: spacing.sm,
+    borderRadius: 19,
+    borderWidth: 1,
+    borderColor: colors.border,
     backgroundColor: colors.surface,
   },
-  styleSelectorText: { flex: 1, minWidth: 0, color: colors.textMuted, fontSize: 13, fontWeight: "600" },
-  styleSelectorTextActive: { color: colors.primary },
-  sessionSelector: {
-    minHeight: 42,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm,
-    paddingHorizontal: spacing.lg,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-  },
-  sessionTitle: { flex: 1, color: colors.text, fontSize: 13, fontWeight: "600" },
-  sessionTime: { color: colors.textMuted, fontSize: 11 },
-  errorWrap: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
-  messages: { padding: spacing.lg, gap: spacing.md },
+  chipFixed: { flex: 0, maxWidth: "42%" },
+  chipCompact: { flex: 0, paddingRight: spacing.md },
+  chipText: { flexShrink: 1, minWidth: 0, color: colors.text, fontSize: 13, fontWeight: "600" },
+  chipTextFixed: { color: colors.primary },
+  chipTextActive: { color: colors.primary },
+  messages: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.md },
   liveTrace: { marginTop: spacing.md },
   emptyMessages: { flexGrow: 1 },
   jumpToBottom: {
     position: "absolute",
     right: spacing.lg,
     bottom: spacing.md,
-    width: 46,
-    height: 46,
-    borderRadius: 23,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
@@ -1239,76 +1214,55 @@ const styles = themedStyles((colors) => StyleSheet.create({
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 2 },
   },
-  message: { gap: spacing.md, paddingVertical: spacing.md },
-  messageHeader: { minHeight: 28, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm },
-  messageEditButton: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: spacing.xs, paddingHorizontal: spacing.sm },
-  messageEditText: { color: colors.primary, fontSize: 13, fontWeight: "700" },
-  userMessage: { marginLeft: 42, paddingHorizontal: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceMuted },
-  assistantMessage: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
-  messageRole: { color: colors.primary, fontSize: 12, fontWeight: "700" },
+  userMessage: { alignItems: "flex-end", gap: spacing.xs },
+  userBubble: { maxWidth: "86%", paddingHorizontal: spacing.lg - 2, paddingVertical: spacing.md - 2, borderRadius: 20, borderBottomRightRadius: 6, backgroundColor: colors.primary },
+  userBubbleText: { color: colors.onPrimary, fontSize: 16, lineHeight: 23 },
+  messageEditButton: { minHeight: 32, flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: spacing.sm },
+  messageEditText: { color: colors.textMuted, fontSize: 12, fontWeight: "600" },
+  assistantMessage: { alignSelf: "stretch", gap: spacing.sm },
   messageText: { color: colors.text, fontSize: 16, lineHeight: 24 },
-  failureCard: { minHeight: 50, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm, paddingHorizontal: spacing.md, borderWidth: 1, borderColor: colors.dangerBorder, borderRadius: radius.md, backgroundColor: colors.dangerSoft },
-  failureTitle: { color: colors.danger, fontSize: 13, fontWeight: "700" },
-  executionRecordHint: { marginTop: spacing.xs, color: colors.textMuted, fontSize: 12, lineHeight: 17 },
-  failureRetry: { minHeight: 36, flexDirection: "row", alignItems: "center", gap: spacing.xs, paddingHorizontal: spacing.sm, borderWidth: 1, borderColor: colors.danger, borderRadius: radius.sm },
-  failureRetryDisabled: { opacity: 0.5 },
-  failureRetryText: { color: colors.danger, fontSize: 12, fontWeight: "700" },
-  errorDetails: { gap: spacing.xs, padding: spacing.sm, borderRadius: radius.sm, backgroundColor: colors.surfaceMuted },
-  errorDetailsToggle: { minHeight: 28, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  failureCard: { marginTop: spacing.xs },
+  failureRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, padding: spacing.md },
+  failureIcon: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: colors.dangerSoft },
+  failureCopy: { flex: 1, minWidth: 0, gap: 2 },
+  failureTitle: { color: colors.danger, fontSize: 14, fontWeight: "700" },
+  failureText: { color: colors.textMuted, fontSize: 12 },
+  executionRecordHint: { color: colors.textMuted, fontSize: 12, lineHeight: 17, paddingHorizontal: spacing.xs },
+  errorDetails: { borderRadius: radius.md, backgroundColor: colors.surfaceMuted, paddingHorizontal: spacing.md },
+  errorDetailsToggle: { minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   errorDetailsLabel: { color: colors.textMuted, fontSize: 12, fontWeight: "600" },
-  errorDetailsText: { color: colors.textMuted, fontSize: 12, lineHeight: 17 },
-  composer: { gap: spacing.xs, padding: spacing.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, backgroundColor: colors.surface },
+  errorDetailsText: { color: colors.textMuted, fontSize: 12, lineHeight: 17, paddingBottom: spacing.md },
+  // 输入区：圆角胶囊里放附件按钮和多行输入，右侧是圆形发送键（iOS 备忘录式）。
+  errorWrap: { paddingHorizontal: spacing.md, paddingBottom: spacing.sm },
+  composer: { gap: spacing.sm, paddingHorizontal: spacing.md, paddingTop: spacing.sm, paddingBottom: spacing.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, backgroundColor: colors.background },
   composerRow: { flexDirection: "row", alignItems: "flex-end", gap: spacing.sm },
-  editingBanner: { minHeight: 36, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  editingCopy: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
-  editingText: { color: colors.primary, fontSize: 13, fontWeight: "600" },
-  composerInput: { flex: 1, maxHeight: 130, minHeight: 46, paddingHorizontal: spacing.md, paddingVertical: 11, borderRadius: radius.md, backgroundColor: colors.surfaceMuted, color: colors.text, fontSize: 16 },
-  attachButton: { width: 40, height: 46, alignItems: "center", justifyContent: "center" },
-  planBar: { gap: spacing.xs, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.sm, backgroundColor: colors.surfaceMuted },
-  planHeader: { minHeight: 32, flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  composerField: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "flex-end", borderRadius: 22, backgroundColor: colors.surfaceMuted },
+  composerInput: { flex: 1, maxHeight: 120, minHeight: 44, paddingTop: 11, paddingBottom: 11, paddingRight: spacing.md, fontSize: 16, color: colors.text },
+  attachButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  editingBanner: { flexDirection: "row", alignItems: "center", gap: spacing.xs, paddingHorizontal: spacing.sm },
+  editingCopy: { flex: 1, flexDirection: "row", alignItems: "center", gap: spacing.xs },
+  editingText: { flex: 1, color: colors.primary, fontSize: 12 },
+  planBar: { gap: spacing.xs, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surface },
+  planHeader: { minHeight: 28, flexDirection: "row", alignItems: "center", gap: spacing.sm },
   planTitle: { flex: 1, minWidth: 0, color: colors.text, fontSize: 13, fontWeight: "600" },
   planRow: { flexDirection: "row", alignItems: "flex-start", gap: spacing.sm, paddingVertical: 3 },
   planText: { flex: 1, color: colors.text, fontSize: 13, lineHeight: 19 },
   planTextDone: { color: colors.textMuted, textDecorationLine: "line-through" },
   attachmentList: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },
-  attachmentChip: { maxWidth: "100%", minHeight: 34, flexDirection: "row", alignItems: "center", gap: spacing.xs, paddingHorizontal: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, backgroundColor: colors.background },
+  attachmentChip: { maxWidth: "100%", minHeight: 32, flexDirection: "row", alignItems: "center", gap: spacing.xs, paddingHorizontal: spacing.md, borderRadius: 16, backgroundColor: colors.surface },
   attachmentName: { flexShrink: 1, color: colors.text, fontSize: 12 },
-  sendButton: { width: 46, height: 46, borderRadius: 23, alignItems: "center", justifyContent: "center", backgroundColor: colors.primary },
+  sendButton: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: colors.primary },
   stopButton: { backgroundColor: colors.danger },
-  sendDisabled: { opacity: 0.48 },
+  sendDisabled: { opacity: 0.4 },
   // 父层只有 maxHeight，ScrollView/FlatList 默认不收缩会把超出部分顶出可视区且滚不动，必须允许它收缩。
-  sheetListScroll: { flexShrink: 1 },
-  sheet: {
-    maxHeight: "80%",
-    paddingBottom: spacing.xl,
-    borderTopLeftRadius: radius.md,
-    borderTopRightRadius: radius.md,
-    backgroundColor: colors.background,
-  },
-  sheetHeader: {
-    minHeight: 64,
-    flexDirection: "row",
-    alignItems: "center",
-    paddingLeft: spacing.lg,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-  },
-  sheetTitleWrap: { flex: 1, minWidth: 0 },
-  sheetTitle: { color: colors.text, fontSize: 18, fontWeight: "700" },
-  sheetSubtitle: { marginTop: 2, color: colors.textMuted, fontSize: 12 },
-  sheetList: { paddingBottom: spacing.xl },
-  sheetRow: {
-    minHeight: 62,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.md,
-    paddingLeft: spacing.lg,
-    paddingRight: spacing.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-  },
-  sheetRowActive: { backgroundColor: colors.surfaceMuted },
+  sheet: { maxHeight: "80%", paddingBottom: spacing.lg },
+  sheetListScroll: { flexShrink: 1, paddingHorizontal: spacing.md },
+  sheetList: { gap: spacing.sm, paddingBottom: spacing.sm },
+  sheetRowWrap: { flexDirection: "row", alignItems: "center", borderRadius: radius.lg, backgroundColor: colors.surfaceMuted },
+  sheetRow: { flex: 1, minWidth: 0, minHeight: 60, flexDirection: "row", alignItems: "center", gap: spacing.md, paddingLeft: spacing.lg },
   sheetRowText: { flex: 1, minWidth: 0 },
   sheetRowTitle: { color: colors.text, fontSize: 15, fontWeight: "600" },
+  sheetRowTitleActive: { color: colors.primary },
   sheetRowMeta: { marginTop: 3, color: colors.textMuted, fontSize: 12 },
+  sheetRowAction: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
 }));

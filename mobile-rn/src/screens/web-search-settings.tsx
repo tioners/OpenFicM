@@ -11,7 +11,7 @@ import {
   saveSearchProvider,
   setActiveSearchProvider,
 } from "@/data/workspace-repositories";
-import { colors, radius, spacing } from "@/theme";
+import { colors, radius, spacing, useResolvedScheme } from "@/theme";
 import { themedStyles } from "@/themed-styles";
 import type { SearchProvider, SearchProviderType } from "@/types";
 import { SEARCH_PROVIDER_PRESETS } from "@/web/search-providers";
@@ -21,6 +21,8 @@ const TYPES = Object.keys(SEARCH_PROVIDER_PRESETS) as SearchProviderType[];
 
 /** 联网搜索服务的管理页：和模型供应商一样，类型、地址、Key 都由用户自己填。 */
 export function WebSearchSettingsScreen({ onBack }: { onBack: () => void }) {
+  // 订阅明暗：切换模式后整页按当前配色重渲染。
+  useResolvedScheme();
   const [providers, setProviders] = useState<SearchProvider[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [fetchEnabled, setFetchEnabled] = useState(false);

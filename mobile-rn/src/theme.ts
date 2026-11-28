@@ -5,25 +5,33 @@ import { useSyncExternalStore } from "react";
  *
  * 设计：`colors` 是一个读取"当前配色"的代理，模块级样式块改成
  * `themedStyles((colors) => StyleSheet.create({...}))` 后按配色分别缓存。
- * 这样切换模式不需要重启，也不用把 487 处 `colors.x` 逐个改成 hook。
+ * 这样切换模式不需要重启，也不用把几百处 `colors.x` 逐个改成 hook。
+ *
+ * 重要：样式代理只保证"重新渲染时拿到新颜色"。页面根组件必须调用
+ * `useResolvedScheme()` 订阅明暗，否则切换模式后页面停在旧配色上——
+ * 输入框会保留旧的文字颜色（深色下是黑的、浅色下是白的）。
  */
 
 export type ThemeMode = "light" | "dark" | "system";
 export type ResolvedScheme = "light" | "dark";
 
 export interface ThemePalette {
+  /** 页面底色（iOS 分组列表的浅灰 / 深色炭黑）。 */
   background: string;
+  /** 卡片、导航栏、底部弹层的底色。 */
   surface: string;
+  /** 输入框、气泡、代码块的填充色。 */
   surfaceMuted: string;
   text: string;
   textMuted: string;
+  /** 细分隔线。 */
   border: string;
   primary: string;
   primaryPressed: string;
   accent: string;
   danger: string;
   overlay: string;
-  /** 选中态/强调块底色（浅绿）。 */
+  /** 选中态/强调块底色。 */
   primarySoft: string;
   /** 比 primarySoft 更深一档的强调底色。 */
   primarySoftStrong: string;
@@ -37,41 +45,41 @@ export interface ThemePalette {
 }
 
 export const lightColors: ThemePalette = {
-  background: "#F7F7F5",
+  background: "#F2F2F7",
   surface: "#FFFFFF",
-  surfaceMuted: "#EFEFEC",
-  text: "#20211F",
-  textMuted: "#696B66",
-  border: "#D9DAD5",
+  surfaceMuted: "#E9E9EF",
+  text: "#1C1C1E",
+  textMuted: "#6C6C72",
+  border: "#E3E3E8",
   primary: "#176B57",
   primaryPressed: "#0F5444",
-  accent: "#D95D39",
-  danger: "#B42318",
-  overlay: "rgba(20, 21, 19, 0.48)",
-  primarySoft: "#E6F3EF",
-  primarySoftStrong: "#DCECE6",
-  dangerSoft: "#FFF4F2",
-  dangerBorder: "#E4B4AE",
+  accent: "#D9563A",
+  danger: "#D71920",
+  overlay: "rgba(20, 20, 30, 0.42)",
+  primarySoft: "#E2F1EC",
+  primarySoftStrong: "#D1EAE2",
+  dangerSoft: "#FDECEA",
+  dangerBorder: "#F3B9B4",
   onPrimary: "#FFFFFF",
   shadow: "#000000",
 };
 
 export const darkColors: ThemePalette = {
-  background: "#101312",
-  surface: "#1A1E1C",
-  surfaceMuted: "#242A27",
-  text: "#E9ECE8",
-  textMuted: "#9DA69F",
-  border: "#333B36",
-  primary: "#67C7A6",
-  primaryPressed: "#8AD9BC",
-  accent: "#F08A63",
-  danger: "#FF8A7A",
-  overlay: "rgba(0, 0, 0, 0.62)",
-  primarySoft: "#1E322B",
-  primarySoftStrong: "#264238",
-  dangerSoft: "#3A211E",
-  dangerBorder: "#7A4038",
+  background: "#0F1110",
+  surface: "#1B1E1D",
+  surfaceMuted: "#2A2E2C",
+  text: "#F2F4F2",
+  textMuted: "#9AA09C",
+  border: "#343936",
+  primary: "#63CDA8",
+  primaryPressed: "#86DEC0",
+  accent: "#F08A5B",
+  danger: "#FF6F62",
+  overlay: "rgba(0, 0, 0, 0.66)",
+  primarySoft: "#1B3129",
+  primarySoftStrong: "#234036",
+  dangerSoft: "#3A1F1C",
+  dangerBorder: "#7A3A33",
   onPrimary: "#08201A",
   shadow: "#000000",
 };
@@ -146,4 +154,7 @@ export function useThemeColors(): ThemePalette {
 }
 
 export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;
-export const radius = { sm: 4, md: 8 } as const;
+/**
+ * 圆角梯度：xs 用于小标签，md 用于输入框/按钮，lg 用于卡片，xl 用于底部弹层。
+ */
+export const radius = { xs: 6, sm: 8, md: 12, lg: 16, xl: 22 } as const;

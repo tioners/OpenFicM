@@ -3,7 +3,6 @@ import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useCallback, useMemo, useState } from "react";
 import {
-  ActivityIndicator,
   Alert,
   FlatList,
   Modal,
@@ -13,9 +12,9 @@ import {
   Text,
   View,
 } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { KeyboardAwareScrollView, KeyboardAvoidingView } from "react-native-keyboard-controller";
 
-import { Button, EmptyState, ErrorNotice, Field, Header, Screen, SheetBackdrop } from "@/components/ui";
+import { Button, Card, EmptyState, ErrorNotice, Field, Header, IconButton, Screen, Sheet, SheetBackdrop, SheetHeader } from "@/components/ui";
 import { listChapters, listVolumes } from "@/data/repositories";
 import {
   createNote,
@@ -31,7 +30,7 @@ import {
 } from "@/data/note-repositories";
 import type { RootStackParamList } from "@/navigation/types";
 import { useAppStore } from "@/store/app-store";
-import { colors, radius, spacing } from "@/theme";
+import { colors, radius, spacing, useResolvedScheme } from "@/theme";
 import { themedStyles } from "@/themed-styles";
 import type { Chapter, Note, NoteCategory, NoteScope, Volume } from "@/types";
 
@@ -56,7 +55,7 @@ export function NotesScreen() {
   const [allNotes, setNotes] = useState<Note[]>([]);
   const [volumes, setVolumes] = useState<Volume[]>([]);
   const [chapters, setChapters] = useState<Chapter[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<Note | null>(null);
@@ -70,6 +69,9 @@ export function NotesScreen() {
   const [noteCategoryId, setNoteCategoryId] = useState<string | null>(null);
   const [categoryDialog, setCategoryDialog] = useState<{ target: NoteCategory | null } | null>(null);
   const [categoryTitle, setCategoryTitle] = useState("");
+
+  // 订阅明暗：列表、分类胶囊和编辑弹层都按当前配色重渲染。
+  useResolvedScheme();
 
   const load = useCallback(async () => {
     if (!projectId) {
@@ -299,174 +301,186 @@ export function NotesScreen() {
     );
   }
 
-  if (loading) {
-    return (
-      <Screen>
-        <Header title="笔记" onBack={() => navigation.goBack()} />
-        <View style={styles.loading}><ActivityIndicator color={colors.primary} /></View>
-      </Screen>
-    );
-  }
+  const filterChips = (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipStrip}>
+      {[{ id: null as string | null, title: "全部" }, { id: "", title: "未分类" }].map((option) => (
+        <Pressable key={option.title} onPress={() => setFilterCategoryId(option.id)} style={[styles.chip, filterCategoryId === option.id && styles.chipActive]}>
+          <Text style={[styles.chipText, filterCategoryId === option.id && styles.chipTextActive]}>{option.title}</Text>
+        </Pressable>
+      ))}
+      {categories.map((category) => (
+        <Pressable
+          key={category.id}
+          onPress={() => setFilterCategoryId(category.id)}
+          onLongPress={() => manageCategory(category)}
+          style={[styles.chip, filterCategoryId === category.id && styles.chipActive]}
+        >
+          <Text style={[styles.chipText, filterCategoryId === category.id && styles.chipTextActive]} numberOfLines={1}>{category.title}</Text>
+        </Pressable>
+      ))}
+    </ScrollView>
+  );
 
   return (
     <Screen>
-      <Header title="笔记" onBack={() => navigation.goBack()} />
+      <Header
+        title="笔记"
+        subtitle={totalNotes ? `共 ${totalNotes} 条 · 按整书、卷、章归档` : "按整书、卷、章归档"}
+        onBack={() => navigation.goBack()}
+        action={(
+          <IconButton
+            label="新建笔记分类"
+            name="folder-open-outline"
+            size={20}
+            onPress={() => {
+              setCategoryTitle("");
+              setCategoryDialog({ target: null });
+            }}
+          />
+        )}
+      />
       {error ? <View style={styles.errorWrap}><ErrorNotice message={error} onRetry={() => void load()} /></View> : null}
       <FlatList
         data={groups}
         keyExtractor={(item) => item.key}
         contentContainerStyle={styles.list}
+        keyboardShouldPersistTaps="handled"
         ListHeaderComponent={(
           <View style={styles.intro}>
-            <View style={styles.introRow}>
-            <View style={styles.introIcon}><Ionicons name="reader-outline" size={24} color={colors.primary} /></View>
-            <View style={styles.introCopy}>
-              <Text style={styles.introTitle}>大纲与剧情规划</Text>
-              <Text style={styles.introText}>
-                笔记按整书、卷、章三级归属，共 {totalNotes} 条。还没在正文里发生的内容放这里，
-                不要写进世界书——世界书会被当成已经成立的设定。
-              </Text>
-            </View>
-            </View>
-            <View style={styles.categoryBar}>
-              {[{ id: null as string | null, title: "全部" }, { id: "", title: "未分类" }].map((option) => (
-                <Pressable key={option.title} onPress={() => setFilterCategoryId(option.id)} style={[styles.categoryChip, filterCategoryId === option.id && styles.categoryChipActive]}>
-                  <Text style={[styles.categoryChipText, filterCategoryId === option.id && styles.categoryChipTextActive]}>{option.title}</Text>
-                </Pressable>
-              ))}
-              {categories.map((category) => (
-                <Pressable
-                  key={category.id}
-                  onPress={() => setFilterCategoryId(category.id)}
-                  onLongPress={() => manageCategory(category)}
-                  style={[styles.categoryChip, filterCategoryId === category.id && styles.categoryChipActive]}
-                >
-                  <Text style={[styles.categoryChipText, filterCategoryId === category.id && styles.categoryChipTextActive]} numberOfLines={1}>{category.title}</Text>
-                </Pressable>
-              ))}
-              <Pressable
-                accessibilityLabel="新建笔记分类"
-                onPress={() => {
-                  setCategoryTitle("");
-                  setCategoryDialog({ target: null });
-                }}
-                style={styles.categoryChip}
-              >
-                <Ionicons name="add" size={16} color={colors.primary} />
-              </Pressable>
-            </View>
-            {categories.length ? <Text style={styles.categoryHint}>长按分类可以重命名或删除。</Text> : null}
+            <Card style={styles.hintCard}>
+              <View style={styles.hintRow}>
+                <Ionicons name="reader-outline" size={20} color={colors.primary} />
+                <Text style={styles.hintText}>
+                  还没在正文里发生的内容放这里，不要写进世界书——世界书会被当成已经成立的设定。
+                </Text>
+              </View>
+            </Card>
+            {filterChips}
+            {categories.length ? <Text style={styles.categoryHint}>长按分类可以重命名或删除</Text> : null}
           </View>
         )}
         renderItem={({ item }) => (
           <View style={styles.group}>
             <View style={styles.groupHeader}>
-              <Text style={styles.groupLabel} numberOfLines={1}>{item.label}</Text>
+              <Text style={styles.groupLabel} numberOfLines={1}>{item.label.trim()}</Text>
               <Text style={styles.groupScope}>{SCOPE_LABEL[item.scope]}</Text>
-              <Pressable accessibilityLabel={`在${item.label}新建笔记`} onPress={() => openCreate(item)} style={styles.groupAdd}>
-                <Ionicons name="add" size={20} color={colors.primary} />
-              </Pressable>
+              <IconButton label={`在${item.label.trim()}新建笔记`} name="add" size={20} onPress={() => openCreate(item)} />
             </View>
-            {item.notes.length ? item.notes.map((note) => (
-              <Pressable key={note.id} onPress={() => openEdit(note)} style={({ pressed }) => [styles.noteRow, pressed && styles.noteRowPressed]}>
-                <View style={styles.noteCopy}>
-                  <Text style={styles.noteTitle} numberOfLines={1}>{note.title}</Text>
-                  <Text style={styles.noteMeta} numberOfLines={2}>
-                    {note.content.trim().slice(0, 90).replace(/\s+/g, " ") || "（空笔记）"}
-                  </Text>
-                </View>
-                <Pressable accessibilityLabel="移动笔记" onPress={() => setMovingNote(note)} style={styles.noteAction}>
-                  <Ionicons name="swap-vertical-outline" size={18} color={colors.textMuted} />
-                </Pressable>
-              </Pressable>
-            )) : <Text style={styles.groupEmpty}>还没有笔记</Text>}
+            {item.notes.length ? (
+              <Card>
+                {item.notes.map((note, index) => (
+                  <View key={note.id} style={[styles.noteRow, index > 0 && styles.noteRowDivider]}>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => openEdit(note)}
+                      style={({ pressed }) => [styles.noteMain, pressed && styles.pressed]}
+                    >
+                      <View style={styles.noteCopy}>
+                        <Text style={styles.noteTitle} numberOfLines={1}>{note.title}</Text>
+                        <Text style={styles.noteMeta} numberOfLines={2}>
+                          {note.content.trim().slice(0, 90).replace(/\s+/g, " ") || "（空笔记）"}
+                        </Text>
+                      </View>
+                      <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+                    </Pressable>
+                    <IconButton label="移动笔记" name="swap-vertical" size={18} tint="muted" onPress={() => setMovingNote(note)} />
+                  </View>
+                ))}
+              </Card>
+            ) : <Text style={styles.groupEmpty}>还没有笔记</Text>}
           </View>
         )}
       />
 
+      {/*
+        编辑弹层：整层包在 KeyboardAvoidingView（height）里，键盘弹出时弹层只占键盘以上的
+        高度；内部用焦点感知的 KeyboardAwareScrollView，光标在哪就滚到哪。
+        以前这里只是一个普通 ScrollView，键盘一出来下面的正文就被直接盖住。
+        弹层里没有遮罩点击关闭，避免打字时误触把正在编辑的内容丢掉。
+      */}
       <Modal visible={Boolean(editing || creatingIn)} transparent animationType="slide" onRequestClose={closeEditor}>
-        <SheetBackdrop onPress={closeEditor}>
-          <View style={styles.sheet}>
-            <View style={styles.sheetHeader}>
-              <View style={styles.sheetTitleWrap}>
-                <Text style={styles.sheetTitle}>{editing ? "编辑笔记" : "新建笔记"}</Text>
-                <Text style={styles.sheetMeta}>
-                  {editing
-                    ? SCOPE_LABEL[noteScope(editing)]
-                    : `${SCOPE_LABEL[creatingIn?.scope ?? "project"]} · ${creatingIn?.label.trim()}`}
-                </Text>
-              </View>
-              <Pressable accessibilityLabel="关闭" onPress={closeEditor} style={styles.iconButton}>
-                <Ionicons name="close" size={24} color={colors.textMuted} />
-              </Pressable>
-            </View>
-            <ScrollView style={styles.sheetScroll} contentContainerStyle={styles.sheetContent} keyboardShouldPersistTaps="handled">
-              <Field label="标题" value={title} onChangeText={setTitle} autoFocus={!editing} maxLength={200} />
+        <KeyboardAvoidingView style={styles.modalBackdrop} behavior="height" automaticOffset>
+          <Sheet style={styles.sheet}>
+            <SheetHeader
+              title={editing ? "编辑笔记" : "新建笔记"}
+              subtitle={editing
+                ? `归属：${SCOPE_LABEL[noteScope(editing)]}`
+                : `归属：${SCOPE_LABEL[creatingIn?.scope ?? "project"]} · ${creatingIn?.label.trim() ?? ""}`}
+              actions={<IconButton label="关闭" name="close" tint="muted" onPress={closeEditor} />}
+            />
+            <KeyboardAwareScrollView
+              style={styles.sheetScroll}
+              contentContainerStyle={styles.sheetContent}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+              bottomOffset={spacing.lg}
+              extraKeyboardSpace={spacing.md}
+            >
+              <Field label="标题" value={title} onChangeText={setTitle} autoFocus={!editing} maxLength={200} returnKeyType="next" />
               <Field label="内容" value={content} onChangeText={setContent} multiline style={styles.contentInput} maxLength={100000} />
               {categories.length ? (
-                <View style={styles.categoryBar}>
-                  <Pressable onPress={() => setNoteCategoryId(null)} style={[styles.categoryChip, !noteCategoryId && styles.categoryChipActive]}>
-                    <Text style={[styles.categoryChipText, !noteCategoryId && styles.categoryChipTextActive]}>未分类</Text>
-                  </Pressable>
-                  {categories.map((category) => (
-                    <Pressable key={category.id} onPress={() => setNoteCategoryId(category.id)} style={[styles.categoryChip, noteCategoryId === category.id && styles.categoryChipActive]}>
-                      <Text style={[styles.categoryChipText, noteCategoryId === category.id && styles.categoryChipTextActive]} numberOfLines={1}>{category.title}</Text>
+                <>
+                  <Text style={styles.fieldLabel}>分类</Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipStrip}>
+                    <Pressable onPress={() => setNoteCategoryId(null)} style={[styles.chip, !noteCategoryId && styles.chipActive]}>
+                      <Text style={[styles.chipText, !noteCategoryId && styles.chipTextActive]}>未分类</Text>
                     </Pressable>
-                  ))}
-                </View>
+                    {categories.map((category) => (
+                      <Pressable key={category.id} onPress={() => setNoteCategoryId(category.id)} style={[styles.chip, noteCategoryId === category.id && styles.chipActive]}>
+                        <Text style={[styles.chipText, noteCategoryId === category.id && styles.chipTextActive]} numberOfLines={1}>{category.title}</Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                </>
               ) : null}
               <View style={styles.inlineActions}>
-                <Button label="保存" onPress={() => void save()} disabled={busy || !title.trim()} loading={busy} />
+                <Button label={editing ? "保存修改" : "创建笔记"} icon="checkmark" onPress={() => void save()} disabled={busy || !title.trim()} loading={busy} style={styles.grow} />
                 {editing ? (
-                  <Pressable accessibilityLabel="删除笔记" onPress={() => confirmDelete(editing)} style={styles.secondaryIconAction}>
-                    <Ionicons name="trash-outline" size={21} color={colors.danger} />
-                  </Pressable>
+                  <IconButton label="删除笔记" name="trash-outline" tint="danger" size={20} onPress={() => confirmDelete(editing)} />
                 ) : null}
               </View>
-            </ScrollView>
-          </View>
-        </SheetBackdrop>
+            </KeyboardAwareScrollView>
+          </Sheet>
+        </KeyboardAvoidingView>
       </Modal>
 
       <Modal visible={Boolean(movingNote)} transparent animationType="slide" onRequestClose={() => setMovingNote(null)}>
         <SheetBackdrop onPress={() => setMovingNote(null)}>
-          <View style={styles.sheet}>
-            <View style={styles.sheetHeader}>
-              <View style={styles.sheetTitleWrap}>
-                <Text style={styles.sheetTitle} numberOfLines={1}>移动“{movingNote?.title}”</Text>
-                <Text style={styles.sheetMeta}>选择新的归属层级</Text>
-              </View>
-              <Pressable accessibilityLabel="关闭" onPress={() => setMovingNote(null)} style={styles.iconButton}>
-                <Ionicons name="close" size={24} color={colors.textMuted} />
-              </Pressable>
-            </View>
+          <Sheet style={styles.sheet}>
+            <SheetHeader
+              title={`移动“${movingNote?.title ?? ""}”`}
+              subtitle="选择新的归属层级"
+              actions={<IconButton label="关闭" name="close" tint="muted" onPress={() => setMovingNote(null)} />}
+            />
             <ScrollView style={styles.sheetScroll} contentContainerStyle={styles.sheetContent}>
-              {moveTargets.map((target) => {
-                const current = movingNote
-                  && (movingNote.chapterId ?? movingNote.volumeId ?? null) === (target.chapterId ?? target.volumeId ?? null);
-                return (
-                  <Pressable
-                    key={target.key}
-                    disabled={busy || Boolean(current)}
-                    onPress={() => void applyMove(target)}
-                    style={[styles.targetRow, current && styles.targetRowCurrent]}
-                  >
-                    <Text style={styles.targetScope}>{SCOPE_LABEL[target.scope]}</Text>
-                    <Text style={styles.targetLabel} numberOfLines={1}>{target.label.trim()}</Text>
-                    {current ? <Text style={styles.targetCurrentText}>当前</Text> : null}
-                  </Pressable>
-                );
-              })}
+              <Card>
+                {moveTargets.map((target, index) => {
+                  const current = movingNote
+                    && (movingNote.chapterId ?? movingNote.volumeId ?? null) === (target.chapterId ?? target.volumeId ?? null);
+                  return (
+                    <Pressable
+                      key={target.key}
+                      disabled={busy || Boolean(current)}
+                      onPress={() => void applyMove(target)}
+                      style={({ pressed }) => [styles.targetRow, index > 0 && styles.noteRowDivider, pressed && styles.pressed]}
+                    >
+                      <Text style={styles.targetScope}>{SCOPE_LABEL[target.scope]}</Text>
+                      <Text style={styles.targetLabel} numberOfLines={1}>{target.label.trim()}</Text>
+                      {current ? <Text style={styles.targetCurrentText}>当前</Text> : null}
+                    </Pressable>
+                  );
+                })}
+              </Card>
             </ScrollView>
-          </View>
+          </Sheet>
         </SheetBackdrop>
       </Modal>
 
       <Modal visible={categoryDialog !== null} transparent animationType="fade" onRequestClose={() => setCategoryDialog(null)}>
-        <KeyboardAvoidingView style={styles.dialogBackdrop} behavior="height" automaticOffset>
-          <View style={styles.dialogBody}>
-            <Text style={styles.sheetTitle}>{categoryDialog?.target ? "重命名分类" : "新建笔记分类"}</Text>
-            <Field label="分类名称" value={categoryTitle} onChangeText={setCategoryTitle} autoFocus maxLength={60} placeholder="大纲、伏笔、设定草稿…" />
+        <KeyboardAvoidingView style={styles.centeredBackdrop} behavior="height" automaticOffset>
+          <View style={styles.dialog}>
+            <Text style={styles.dialogTitle}>{categoryDialog?.target ? "重命名分类" : "新建笔记分类"}</Text>
+            <Field label="分类名称" value={categoryTitle} onChangeText={setCategoryTitle} autoFocus maxLength={60} placeholder="大纲、伏笔、设定草稿…" returnKeyType="done" onSubmitEditing={() => void submitCategory()} />
             <View style={styles.dialogActions}>
               <Button label="取消" variant="secondary" onPress={() => setCategoryDialog(null)} />
               <Button label="保存" onPress={() => void submitCategory()} disabled={busy || !categoryTitle.trim()} loading={busy} />
@@ -479,50 +493,52 @@ export function NotesScreen() {
 }
 
 const styles = themedStyles((colors) => StyleSheet.create({
+  pressed: { opacity: 0.6 },
+  grow: { flex: 1 },
   loading: { flex: 1, alignItems: "center", justifyContent: "center" },
-  errorWrap: { padding: spacing.lg, paddingBottom: 0 },
-  list: { padding: spacing.lg, paddingBottom: spacing.xxl },
-  intro: { gap: spacing.md, paddingBottom: spacing.lg },
-  introRow: { flexDirection: "row", gap: spacing.md },
-  categoryBar: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-  categoryChip: { maxWidth: "100%", minHeight: 34, justifyContent: "center", paddingHorizontal: spacing.md, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md },
-  categoryChipActive: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
-  categoryChipText: { color: colors.textMuted, fontSize: 13 },
-  categoryChipTextActive: { color: colors.primary, fontWeight: "700" },
+  errorWrap: { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
+  list: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xxl },
+  intro: { gap: spacing.md, paddingBottom: spacing.sm },
+  hintCard: { padding: spacing.md },
+  hintRow: { flexDirection: "row", gap: spacing.sm },
+  hintText: { flex: 1, color: colors.textMuted, fontSize: 13, lineHeight: 19 },
+  chipStrip: { gap: spacing.sm, alignItems: "center" },
+  chip: {
+    minHeight: 32,
+    justifyContent: "center",
+    paddingHorizontal: spacing.md,
+    borderRadius: 16,
+    backgroundColor: colors.surface,
+  },
+  chipActive: { backgroundColor: colors.primary, },
+  chipText: { color: colors.text, fontSize: 13, fontWeight: "600" },
+  chipTextActive: { color: colors.onPrimary },
   categoryHint: { color: colors.textMuted, fontSize: 12 },
-  dialogBackdrop: { flex: 1, justifyContent: "center", padding: spacing.lg, backgroundColor: colors.overlay },
-  dialogBody: { gap: spacing.lg, padding: spacing.xl, borderRadius: radius.md, backgroundColor: colors.background },
-  dialogActions: { flexDirection: "row", justifyContent: "flex-end", gap: spacing.sm },
-  introIcon: { width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: radius.sm, backgroundColor: colors.primarySoft },
-  introCopy: { flex: 1, gap: spacing.xs },
-  introTitle: { color: colors.text, fontSize: 17, fontWeight: "700" },
-  introText: { color: colors.textMuted, fontSize: 13, lineHeight: 19 },
+  fieldLabel: { color: colors.textMuted, fontSize: 13, fontWeight: "600", paddingHorizontal: spacing.xs },
   group: { marginBottom: spacing.lg },
-  groupHeader: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+  groupHeader: { minHeight: 40, flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingLeft: spacing.xs },
   groupLabel: { flex: 1, minWidth: 0, color: colors.text, fontSize: 15, fontWeight: "700" },
-  groupScope: { color: colors.textMuted, fontSize: 12 },
-  groupAdd: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
-  groupEmpty: { color: colors.textMuted, fontSize: 13, paddingVertical: spacing.md },
-  noteRow: { minHeight: 64, flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
-  noteRowPressed: { backgroundColor: colors.surfaceMuted },
+  groupScope: { color: colors.textMuted, fontSize: 12, fontWeight: "600" },
+  groupEmpty: { color: colors.textMuted, fontSize: 13, paddingVertical: spacing.md, paddingHorizontal: spacing.md },
+  noteRow: { flexDirection: "row", alignItems: "center", paddingRight: spacing.xs },
+  noteRowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  noteMain: { flex: 1, minWidth: 0, minHeight: 64, flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingLeft: spacing.lg, paddingVertical: spacing.md },
   noteCopy: { flex: 1, minWidth: 0, gap: 3 },
   noteTitle: { color: colors.text, fontSize: 15, fontWeight: "600" },
   noteMeta: { color: colors.textMuted, fontSize: 12, lineHeight: 17 },
-  noteAction: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  iconButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  sheet: { maxHeight: "88%", borderTopLeftRadius: radius.md, borderTopRightRadius: radius.md, backgroundColor: colors.background },
+  modalBackdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: colors.overlay },
+  sheet: { maxHeight: "90%", paddingBottom: spacing.lg },
+  // 父层只有 maxHeight，ScrollView 默认不收缩会把超出部分顶出可视区且滚不动，必须允许它收缩。
   sheetScroll: { flexShrink: 1 },
-  sheetHeader: { minHeight: 70, flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingLeft: spacing.lg, paddingRight: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
-  sheetTitleWrap: { flex: 1, minWidth: 0 },
-  sheetTitle: { color: colors.text, fontSize: 19, fontWeight: "700" },
-  sheetMeta: { marginTop: 3, color: colors.textMuted, fontSize: 12 },
-  sheetContent: { gap: spacing.lg, padding: spacing.lg, paddingBottom: spacing.xxl },
-  contentInput: { minHeight: 260 },
+  sheetContent: { gap: spacing.lg, paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.xl },
+  contentInput: { minHeight: 300 },
   inlineActions: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  secondaryIconAction: { width: 46, height: 46, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, backgroundColor: colors.surface },
-  targetRow: { minHeight: 52, flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.md, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, backgroundColor: colors.surface },
-  targetRowCurrent: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
+  targetRow: { minHeight: 52, flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.lg },
   targetScope: { minWidth: 32, color: colors.textMuted, fontSize: 12 },
   targetLabel: { flex: 1, minWidth: 0, color: colors.text, fontSize: 14 },
   targetCurrentText: { color: colors.primary, fontSize: 12, fontWeight: "700" },
+  centeredBackdrop: { flex: 1, justifyContent: "center", padding: spacing.lg, backgroundColor: colors.overlay },
+  dialog: { gap: spacing.lg, padding: spacing.xl, borderRadius: radius.xl, backgroundColor: colors.surface },
+  dialogTitle: { color: colors.text, fontSize: 19, fontWeight: "700", textAlign: "center" },
+  dialogActions: { flexDirection: "row", gap: spacing.sm },
 }));

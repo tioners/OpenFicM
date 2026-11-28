@@ -6,17 +6,28 @@ import { useCallback, useState } from "react";
 import { ActivityIndicator, Alert, FlatList, Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 
-import { Button, EmptyState, ErrorNotice, Field, Header, Screen } from "@/components/ui";
+import { Button, Card, EmptyState, ErrorNotice, Field, Header, IconButton, Screen } from "@/components/ui";
 import { createProject, deleteProject, listProjects, renameProject } from "@/data/repositories";
 import { exportBackup } from "@/lib/backup";
 import { importBookFile } from "@/lib/book-import";
 import type { RootStackParamList, RootTabParamList } from "@/navigation/types";
 import { useAppStore } from "@/store/app-store";
-import { colors, radius, spacing } from "@/theme";
+import { colors, radius, spacing, useResolvedScheme } from "@/theme";
 import { themedStyles } from "@/themed-styles";
 import type { Project } from "@/types";
 
+// 封面色按书名稳定取色，同一本书每次都是同一个颜色。
+const COVER_COLORS = ["#176B57", "#3B6EA8", "#8E6BBF", "#B5573E", "#2F7F8F", "#A8742F"];
+
+function coverColor(title: string): string {
+  let hash = 0;
+  for (const char of title) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return COVER_COLORS[hash % COVER_COLORS.length];
+}
+
 export function ProjectsScreen() {
+  // 订阅明暗：切换模式后整页按当前配色重渲染。
+  useResolvedScheme();
   const navigation = useNavigation<BottomTabNavigationProp<RootTabParamList>>();
   const rootNavigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const [projects, setProjects] = useState<Project[]>([]);
@@ -151,100 +162,95 @@ export function ProjectsScreen() {
   return (
     <Screen>
       <Header
-        title="OpenFicM"
-        action={
-          <View style={styles.headerActions}>
-            <Pressable accessibilityLabel="导入书籍" disabled={importing} onPress={() => void importBook()} style={styles.iconButton}>
-              {importing
-                ? <ActivityIndicator size="small" color={colors.primary} />
-                : <Ionicons name="folder-open-outline" size={23} color={colors.primary} />}
-            </Pressable>
-            <Pressable accessibilityLabel="新建作品" onPress={() => setShowCreate(true)} style={styles.iconButton}>
-              <Ionicons name="add" size={26} color={colors.primary} />
-            </Pressable>
-          </View>
-        }
+        title="书架"
+        subtitle={projects.length ? `${projects.length} 部作品` : "从第一本书开始"}
+        action={(
+          <>
+            <IconButton label="导入书籍" name="folder-open-outline" size={20} disabled={importing} loading={importing} onPress={() => void importBook()} />
+            <IconButton label="新建作品" name="add" onPress={() => setShowCreate(true)} />
+          </>
+        )}
       />
       <FlatList
         data={projects}
         keyExtractor={(item) => item.id}
         contentContainerStyle={projects.length ? styles.list : styles.emptyList}
-        ItemSeparatorComponent={() => <View style={styles.separator} />}
+        keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
-          <View>
+          <View style={styles.intro}>
             <View style={styles.quickActions}>
-              <Pressable
-                disabled={!currentProjectId}
-                onPress={() => rootNavigation.navigate("Characters")}
-                style={[styles.quickAction, !currentProjectId && styles.quickActionDisabled]}
-              >
-                <Ionicons name="people-outline" size={22} color={currentProjectId ? colors.primary : colors.textMuted} />
-                <Text style={styles.quickActionText}>角色</Text>
-              </Pressable>
-              <Pressable
-                disabled={!currentProjectId}
-                onPress={() => rootNavigation.navigate("WorldInfo")}
-                style={[styles.quickAction, !currentProjectId && styles.quickActionDisabled]}
-              >
-                <Ionicons name="globe-outline" size={22} color={currentProjectId ? colors.primary : colors.textMuted} />
-                <Text style={styles.quickActionText}>世界书</Text>
-              </Pressable>
-              <Pressable
-                disabled={!currentProjectId}
-                onPress={() => rootNavigation.navigate("Notes")}
-                style={[styles.quickAction, !currentProjectId && styles.quickActionDisabled]}
-              >
-                <Ionicons name="reader-outline" size={22} color={currentProjectId ? colors.primary : colors.textMuted} />
-                <Text style={styles.quickActionText}>笔记</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => rootNavigation.navigate("StyleLibrary")}
-                style={styles.quickAction}
-              >
-                <Ionicons name="color-wand-outline" size={22} color={colors.primary} />
-                <Text style={styles.quickActionText}>文风库</Text>
-              </Pressable>
+              {[
+                { key: "characters", label: "角色", icon: "people-outline" as const, disabled: !currentProjectId, onPress: () => rootNavigation.navigate("Characters") },
+                { key: "world", label: "世界书", icon: "globe-outline" as const, disabled: !currentProjectId, onPress: () => rootNavigation.navigate("WorldInfo") },
+                { key: "notes", label: "笔记", icon: "reader-outline" as const, disabled: !currentProjectId, onPress: () => rootNavigation.navigate("Notes") },
+                { key: "style", label: "文风库", icon: "color-wand-outline" as const, disabled: false, onPress: () => rootNavigation.navigate("StyleLibrary") },
+              ].map((entry) => (
+                <Pressable
+                  key={entry.key}
+                  accessibilityRole="button"
+                  accessibilityLabel={entry.label}
+                  accessibilityState={{ disabled: entry.disabled }}
+                  disabled={entry.disabled}
+                  onPress={entry.onPress}
+                  style={({ pressed }) => [styles.quickAction, entry.disabled && styles.disabled, pressed && styles.pressed]}
+                >
+                  <View style={styles.quickActionIcon}>
+                    <Ionicons name={entry.icon} size={22} color={entry.disabled ? colors.textMuted : colors.primary} />
+                  </View>
+                  <Text style={[styles.quickActionText, entry.disabled && styles.mutedText]}>{entry.label}</Text>
+                </Pressable>
+              ))}
             </View>
-            {error ? <View style={styles.errorWrap}><ErrorNotice message={error} onRetry={() => void loadProjects()} /></View> : null}
+            {!currentProjectId ? <Text style={styles.quickHint}>先打开一部作品，角色 / 世界书 / 笔记才有归属。</Text> : null}
+            {error ? <ErrorNotice message={error} onRetry={() => void loadProjects()} /> : null}
           </View>
         }
-        ListEmptyComponent={loading ? <ActivityIndicator color={colors.primary} /> : <EmptyState title="还没有作品" action={<Button label="新建作品" onPress={() => setShowCreate(true)} />} />}
+        ListEmptyComponent={loading ? <ActivityIndicator color={colors.primary} /> : <EmptyState title="还没有作品" action={<Button label="新建作品" icon="add" onPress={() => setShowCreate(true)} />} />}
         renderItem={({ item }) => (
-          <Pressable onPress={() => openProject(item)} onLongPress={() => showProjectActions(item)} style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
-            <View style={styles.cover}><Text style={styles.coverText}>{item.title.slice(0, 1)}</Text></View>
-            <View style={styles.rowText}>
-              <Text style={styles.title} numberOfLines={1}>{item.title}</Text>
-              <Text style={styles.description} numberOfLines={2}>{item.description || "暂无简介"}</Text>
-            </View>
-            <Pressable accessibilityLabel="作品操作" onPress={(event) => { event.stopPropagation(); showProjectActions(item); }} hitSlop={8} style={styles.rowAction}>
-              <Ionicons name="ellipsis-horizontal" size={20} color={colors.textMuted} />
+          <Card style={styles.row}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`打开作品 ${item.title}`}
+              onPress={() => openProject(item)}
+              onLongPress={() => showProjectActions(item)}
+              style={({ pressed }) => [styles.rowMain, pressed && styles.pressed]}
+            >
+              <View style={[styles.cover, { backgroundColor: coverColor(item.title) }]}>
+                <Text style={styles.coverText}>{item.title.slice(0, 1)}</Text>
+              </View>
+              <View style={styles.rowText}>
+                <Text style={styles.title} numberOfLines={1}>{item.title}</Text>
+                <Text style={styles.description} numberOfLines={2}>{item.description || "暂无简介"}</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
             </Pressable>
-          </Pressable>
+            <IconButton label="作品操作" name="ellipsis-horizontal" size={20} tint="muted" onPress={() => showProjectActions(item)} />
+          </Card>
         )}
       />
 
       <Modal visible={showCreate} transparent animationType="fade" onRequestClose={() => setShowCreate(false)}>
-        <KeyboardAvoidingView style={styles.modalBackdrop} behavior="height" automaticOffset>
-          <View style={styles.modalBody}>
-            <Text style={styles.modalTitle}>新建作品</Text>
-            <Field label="书名" value={title} onChangeText={setTitle} autoFocus />
-            <Field label="简介" value={description} onChangeText={setDescription} multiline />
-            <View style={styles.modalActions}>
-              <Button label="取消" variant="secondary" onPress={() => setShowCreate(false)} />
-              <Button label="创建" onPress={() => void submit()} disabled={!title.trim()} loading={saving} />
+        <KeyboardAvoidingView style={styles.centeredBackdrop} behavior="height" automaticOffset>
+          <View style={styles.dialog}>
+            <Text style={styles.dialogTitle}>新建作品</Text>
+            <Field label="书名" value={title} onChangeText={setTitle} autoFocus returnKeyType="next" />
+            <Field label="简介（可不填）" value={description} onChangeText={setDescription} multiline />
+            <View style={styles.dialogActions}>
+              <Button label="取消" variant="secondary" style={styles.grow} onPress={() => setShowCreate(false)} />
+              <Button label="创建" icon="add" style={styles.grow} onPress={() => void submit()} disabled={!title.trim()} loading={saving} />
             </View>
           </View>
         </KeyboardAvoidingView>
       </Modal>
 
       <Modal visible={renameTarget !== null} transparent animationType="fade" onRequestClose={() => setRenameTarget(null)}>
-        <KeyboardAvoidingView style={styles.modalBackdrop} behavior="height" automaticOffset>
-          <View style={styles.modalBody}>
-            <Text style={styles.modalTitle}>重命名作品</Text>
-            <Field label="书名" value={renameTitle} onChangeText={setRenameTitle} autoFocus />
-            <View style={styles.modalActions}>
-              <Button label="取消" variant="secondary" onPress={() => setRenameTarget(null)} />
-              <Button label="保存" onPress={() => void submitRename()} disabled={!renameTitle.trim()} loading={renaming} />
+        <KeyboardAvoidingView style={styles.centeredBackdrop} behavior="height" automaticOffset>
+          <View style={styles.dialog}>
+            <Text style={styles.dialogTitle}>重命名作品</Text>
+            <Field label="书名" value={renameTitle} onChangeText={setRenameTitle} autoFocus returnKeyType="done" onSubmitEditing={() => void submitRename()} />
+            <View style={styles.dialogActions}>
+              <Button label="取消" variant="secondary" style={styles.grow} onPress={() => setRenameTarget(null)} />
+              <Button label="保存" icon="checkmark" style={styles.grow} onPress={() => void submitRename()} disabled={!renameTitle.trim()} loading={renaming} />
             </View>
           </View>
         </KeyboardAvoidingView>
@@ -254,26 +260,27 @@ export function ProjectsScreen() {
 }
 
 const styles = themedStyles((colors) => StyleSheet.create({
-  iconButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  headerActions: { flexDirection: "row", alignItems: "center" },
-  quickActions: { flexDirection: "row", gap: spacing.sm, paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
-  quickAction: { flex: 1, minHeight: 54, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.surface },
-  quickActionDisabled: { opacity: 0.48 },
-  quickActionText: { color: colors.text, fontSize: 15, fontWeight: "700" },
-  errorWrap: { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
-  list: { paddingVertical: spacing.sm },
-  emptyList: { flexGrow: 1 },
-  separator: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginLeft: 88 },
-  row: { minHeight: 92, flexDirection: "row", alignItems: "center", gap: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
-  rowPressed: { backgroundColor: colors.surfaceMuted },
-  cover: { width: 56, height: 68, borderRadius: radius.sm, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center" },
-  coverText: { color: colors.onPrimary, fontSize: 24, fontWeight: "700" },
-  rowText: { flex: 1, gap: spacing.xs },
-  rowAction: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  title: { color: colors.text, fontSize: 17, fontWeight: "700" },
+  pressed: { opacity: 0.6 },
+  disabled: { opacity: 0.45 },
+  grow: { flex: 1 },
+  mutedText: { color: colors.textMuted },
+  list: { paddingHorizontal: spacing.lg, paddingBottom: spacing.lg },
+  emptyList: { flexGrow: 1, paddingHorizontal: spacing.lg },
+  intro: { gap: spacing.md, paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
+  quickActions: { flexDirection: "row", gap: spacing.sm },
+  quickAction: { flex: 1, minHeight: 76, alignItems: "center", justifyContent: "center", gap: 6, borderRadius: radius.lg, backgroundColor: colors.surface },
+  quickActionIcon: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: colors.primarySoft },
+  quickActionText: { color: colors.text, fontSize: 13, fontWeight: "600" },
+  quickHint: { color: colors.textMuted, fontSize: 12, paddingHorizontal: spacing.xs },
+  row: { flexDirection: "row", alignItems: "center", marginBottom: spacing.md, paddingLeft: spacing.md, paddingRight: spacing.xs },
+  rowMain: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: spacing.md, paddingVertical: spacing.md },
+  cover: { width: 52, height: 68, borderRadius: 8, alignItems: "center", justifyContent: "center" },
+  coverText: { color: "#FFFFFF", fontSize: 24, fontWeight: "800" },
+  rowText: { flex: 1, minWidth: 0, gap: spacing.xs },
+  title: { color: colors.text, fontSize: 16, fontWeight: "700" },
   description: { color: colors.textMuted, fontSize: 13, lineHeight: 19 },
-  modalBackdrop: { flex: 1, justifyContent: "center", padding: spacing.lg, backgroundColor: colors.overlay },
-  modalBody: { gap: spacing.lg, padding: spacing.xl, borderRadius: radius.md, backgroundColor: colors.background },
-  modalTitle: { color: colors.text, fontSize: 20, fontWeight: "700" },
-  modalActions: { flexDirection: "row", justifyContent: "flex-end", gap: spacing.sm },
+  centeredBackdrop: { flex: 1, justifyContent: "center", padding: spacing.lg, backgroundColor: colors.overlay },
+  dialog: { gap: spacing.lg, padding: spacing.xl, borderRadius: radius.xl, backgroundColor: colors.surface },
+  dialogTitle: { color: colors.text, fontSize: 19, fontWeight: "700", textAlign: "center" },
+  dialogActions: { flexDirection: "row", gap: spacing.sm },
 }));

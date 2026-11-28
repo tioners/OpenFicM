@@ -15,13 +15,13 @@ import {
 } from "react-native";
 import { KeyboardAwareScrollView, KeyboardAvoidingView } from "react-native-keyboard-controller";
 
-import { Button, EmptyState, ErrorNotice, Field, Header, Screen } from "@/components/ui";
+import { Button, Card, EmptyState, ErrorNotice, Field, Header, IconButton, Screen, SectionTitle, Sheet, SheetHeader } from "@/components/ui";
 import { deleteCharacter, getProject, listCharacters, saveCharacter } from "@/data/repositories";
 import { deleteRelationship, listRelationships, saveRelationship } from "@/data/workspace-repositories";
 import { exportCharacters, type LibraryExportFormat } from "@/lib/export";
 import type { RootStackParamList } from "@/navigation/types";
 import { useAppStore } from "@/store/app-store";
-import { colors, radius, spacing } from "@/theme";
+import { colors, spacing, useResolvedScheme } from "@/theme";
 import { themedStyles } from "@/themed-styles";
 import type { Character, CharacterRelationship, Project } from "@/types";
 
@@ -46,6 +46,9 @@ export function CharactersScreen() {
   const [relationName, setRelationName] = useState("");
   const [relationDescription, setRelationDescription] = useState("");
   const [savingRelation, setSavingRelation] = useState(false);
+
+  // 订阅明暗：列表卡片、输入框和弹层都按当前配色重渲染。
+  useResolvedScheme();
 
   const load = useCallback(async () => {
     if (!projectId) {
@@ -229,14 +232,20 @@ export function CharactersScreen() {
     <Screen>
       <Header
         title="角色"
+        subtitle={project ? `${project.title} · ${characters.length} 个角色` : `${characters.length} 个角色`}
         onBack={() => navigation.goBack()}
         action={(
-          <View style={styles.headerActions}>
-            <Pressable accessibilityLabel="批量导出角色" disabled={exporting} onPress={chooseBulkExport} style={styles.iconButton}>
-              {exporting ? <ActivityIndicator size="small" color={colors.primary} /> : <Ionicons name="download-outline" size={22} color={colors.primary} />}
-            </Pressable>
-            <Pressable accessibilityLabel="新建角色" onPress={() => openEditor()} style={styles.iconButton}><Ionicons name="add" size={26} color={colors.primary} /></Pressable>
-          </View>
+          <>
+            <IconButton
+              label="批量导出角色"
+              name="download-outline"
+              size={20}
+              disabled={exporting}
+              loading={exporting}
+              onPress={chooseBulkExport}
+            />
+            <IconButton label="新建角色" name="add" onPress={() => openEditor()} />
+          </>
         )}
       />
       <View style={styles.searchWrap}>
@@ -247,49 +256,66 @@ export function CharactersScreen() {
         data={characters}
         keyExtractor={(item) => item.id}
         contentContainerStyle={characters.length ? styles.list : styles.emptyList}
-        ListEmptyComponent={loading ? <ActivityIndicator color={colors.primary} /> : <EmptyState title="还没有角色" action={<Button label="新建角色" onPress={() => openEditor()} />} />}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        ItemSeparatorComponent={() => <View style={styles.rowGap} />}
+        ListEmptyComponent={loading ? <ActivityIndicator color={colors.primary} /> : <EmptyState title="还没有角色" action={<Button label="新建角色" icon="add" onPress={() => openEditor()} />} />}
         renderItem={({ item }) => (
-          <Pressable onPress={() => openEditor(item)} style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
-            <View style={styles.avatar}><Text style={styles.avatarText}>{item.name.slice(0, 1)}</Text></View>
-            <View style={styles.rowText}>
-              <View style={styles.nameLine}>
-                <Text numberOfLines={1} style={styles.name}>{item.name}</Text>
-                {item.isFavorited ? <Ionicons name="star" size={16} color={colors.accent} /> : null}
+          <Card style={styles.row}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`编辑角色 ${item.name}`}
+              onPress={() => openEditor(item)}
+              style={({ pressed }) => [styles.rowMain, pressed && styles.pressed]}
+            >
+              <View style={styles.avatar}><Text style={styles.avatarText}>{item.name.slice(0, 1)}</Text></View>
+              <View style={styles.rowText}>
+                <View style={styles.nameLine}>
+                  <Text numberOfLines={1} style={styles.name}>{item.name}</Text>
+                  {item.isFavorited ? <Ionicons name="star" size={15} color={colors.accent} /> : null}
+                </View>
+                <Text numberOfLines={3} style={styles.description}>{item.description || "暂无角色设定"}</Text>
+                {relationships.some((relation) => relation.sourceCharacterId === item.id || relation.targetCharacterId === item.id) ? (
+                  <Text numberOfLines={1} style={styles.relationSummary}>
+                    关系：{relationships
+                      .filter((relation) => relation.sourceCharacterId === item.id || relation.targetCharacterId === item.id)
+                      .map((relation) => {
+                        const otherId = relation.sourceCharacterId === item.id ? relation.targetCharacterId : relation.sourceCharacterId;
+                        return `${allCharacters.find((character) => character.id === otherId)?.name ?? "?"}（${relation.name}）`;
+                      })
+                      .join("、")}
+                  </Text>
+                ) : null}
               </View>
-              <Text numberOfLines={3} style={styles.description}>{item.description || "暂无角色设定"}</Text>
-              {relationships.some((relation) => relation.sourceCharacterId === item.id || relation.targetCharacterId === item.id) ? (
-                <Text numberOfLines={1} style={styles.relationSummary}>
-                  关系：{relationships
-                    .filter((relation) => relation.sourceCharacterId === item.id || relation.targetCharacterId === item.id)
-                    .map((relation) => {
-                      const otherId = relation.sourceCharacterId === item.id ? relation.targetCharacterId : relation.sourceCharacterId;
-                      return `${allCharacters.find((character) => character.id === otherId)?.name ?? "?"}（${relation.name}）`;
-                    })
-                    .join("、")}
-                </Text>
-              ) : null}
-            </View>
+              <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+            </Pressable>
             <View style={styles.rowActions}>
-              <Pressable accessibilityLabel={`导出角色 ${item.name}`} disabled={exporting} onPress={(event) => { event.stopPropagation(); chooseExport([item], `导出角色“${item.name}”`); }} hitSlop={8} style={styles.iconButton}>
-                <Ionicons name="download-outline" size={19} color={colors.textMuted} />
-              </Pressable>
-              <Pressable accessibilityLabel="删除角色" onPress={(event) => { event.stopPropagation(); remove(item); }} hitSlop={8} style={styles.iconButton}>
-                <Ionicons name="trash-outline" size={19} color={colors.textMuted} />
-              </Pressable>
+              <IconButton
+                label={`导出角色 ${item.name}`}
+                name="download-outline"
+                size={18}
+                tint="muted"
+                disabled={exporting}
+                onPress={() => chooseExport([item], `导出角色“${item.name}”`)}
+              />
+              <IconButton label="删除角色" name="trash-outline" size={18} tint="muted" onPress={() => remove(item)} />
             </View>
-          </Pressable>
+          </Card>
         )}
       />
 
+      {/*
+        编辑弹层：KeyboardAvoidingView（height）让弹层只占键盘以上的高度，
+        内部的 KeyboardAwareScrollView 把光标所在处滚进可视区，长设定也不会被键盘盖住。
+      */}
       <Modal visible={editorVisible} transparent animationType="slide" onRequestClose={() => setEditorVisible(false)}>
         <KeyboardAvoidingView style={styles.modalBackdrop} behavior="height" automaticOffset>
-          <View style={styles.modalBody}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>{editing ? "编辑角色" : "新建角色"}</Text>
-              <Pressable accessibilityLabel="关闭角色编辑" onPress={() => setEditorVisible(false)} style={styles.iconButton}>
-                <Ionicons name="close" size={24} color={colors.textMuted} />
-              </Pressable>
-            </View>
+          <Sheet style={styles.modalBody}>
+            <SheetHeader
+              title={editing ? "编辑角色" : "新建角色"}
+              subtitle={project?.title}
+              actions={<IconButton label="关闭角色编辑" name="close" tint="muted" onPress={() => setEditorVisible(false)} />}
+            />
             <KeyboardAwareScrollView
               style={styles.formScroll}
               keyboardShouldPersistTaps="handled"
@@ -298,47 +324,48 @@ export function CharactersScreen() {
               extraKeyboardSpace={spacing.md}
               contentContainerStyle={styles.form}
             >
-              <Field label="角色名称" value={name} onChangeText={setName} autoFocus={!editing} />
-              <Field label="角色设定" value={description} onChangeText={setDescription} multiline textAlignVertical="top" style={styles.descriptionInput} placeholder="外貌、性格、经历、关系和写作注意事项" />
+              <Field label="角色名称" value={name} onChangeText={setName} autoFocus={!editing} returnKeyType="next" />
+              <Field label="角色设定" value={description} onChangeText={setDescription} multiline style={styles.descriptionInput} placeholder="外貌、性格、经历、关系和写作注意事项" />
               <View style={styles.switchRow}>
                 <Text style={styles.switchLabel}>收藏角色</Text>
-                <Switch value={isFavorited} onValueChange={setIsFavorited} trackColor={{ false: colors.border, true: colors.primary }} />
+                <Switch value={isFavorited} onValueChange={setIsFavorited} trackColor={{ false: colors.border, true: colors.primary }} thumbColor={colors.surface} />
               </View>
               <View style={styles.modalActions}>
-                <Button label="取消" variant="secondary" onPress={() => setEditorVisible(false)} />
-                <Button label="保存" onPress={() => void submit()} disabled={!name.trim()} loading={saving} />
+                <Button label="取消" variant="secondary" style={styles.grow} onPress={() => setEditorVisible(false)} />
+                <Button label="保存" icon="checkmark" style={styles.grow} onPress={() => void submit()} disabled={!name.trim()} loading={saving} />
               </View>
               {editing ? (
                 <View style={styles.relationSection}>
-                  <Text style={styles.relationTitle}>角色关系</Text>
-                  {editingRelationships.length ? editingRelationships.map(({ relation, other }) => (
-                    <View key={relation.id} style={styles.relationRow}>
-                      <Pressable
-                        style={styles.relationCopy}
-                        onPress={() => {
-                          setRelationTargetId(other?.id ?? "");
-                          setRelationName(relation.name);
-                          setRelationDescription(relation.description);
-                        }}
-                      >
-                        <Text style={styles.relationName} numberOfLines={1}>{other?.name} · {relation.name}</Text>
-                        {relation.description ? <Text style={styles.relationDescription} numberOfLines={2}>{relation.description}</Text> : null}
-                      </Pressable>
-                      <Pressable accessibilityLabel="删除关系" onPress={() => removeRelationship(relation, other?.name ?? "")} style={styles.iconButton}>
-                        <Ionicons name="trash-outline" size={18} color={colors.textMuted} />
-                      </Pressable>
-                    </View>
-                  )) : <Text style={styles.relationHint}>还没有关系。两个角色之间只保留一条关系，点已有关系可以修改。</Text>}
+                  <SectionTitle>角色关系</SectionTitle>
+                  <Card>
+                    {editingRelationships.length ? editingRelationships.map(({ relation, other }, index) => (
+                      <View key={relation.id} style={[styles.relationRow, index > 0 && styles.rowDivider]}>
+                        <Pressable
+                          style={({ pressed }) => [styles.relationCopy, pressed && styles.pressed]}
+                          onPress={() => {
+                            setRelationTargetId(other?.id ?? "");
+                            setRelationName(relation.name);
+                            setRelationDescription(relation.description);
+                          }}
+                        >
+                          <Text style={styles.relationName} numberOfLines={1}>{other?.name} · {relation.name}</Text>
+                          {relation.description ? <Text style={styles.relationDescription} numberOfLines={2}>{relation.description}</Text> : null}
+                        </Pressable>
+                        <IconButton label="删除关系" name="trash-outline" size={18} tint="muted" onPress={() => removeRelationship(relation, other?.name ?? "")} />
+                      </View>
+                    )) : <Text style={styles.relationHint}>还没有关系。两个角色之间只保留一条关系，点已有关系可以修改。</Text>}
+                  </Card>
                   {allCharacters.length > 1 ? (
                     <>
+                      <Text style={styles.fieldLabel}>选择对方角色</Text>
                       <View style={styles.relationChoices}>
                         {allCharacters.filter((character) => character.id !== editing.id).map((character) => (
                           <Pressable
                             key={character.id}
                             onPress={() => setRelationTargetId(character.id)}
-                            style={[styles.relationChoice, relationTargetId === character.id && styles.relationChoiceActive]}
+                            style={[styles.chip, relationTargetId === character.id && styles.chipActive]}
                           >
-                            <Text style={[styles.relationChoiceText, relationTargetId === character.id && styles.relationChoiceTextActive]} numberOfLines={1}>{character.name}</Text>
+                            <Text style={[styles.chipText, relationTargetId === character.id && styles.chipTextActive]} numberOfLines={1}>{character.name}</Text>
                           </Pressable>
                         ))}
                       </View>
@@ -356,7 +383,7 @@ export function CharactersScreen() {
                 </View>
               ) : null}
             </KeyboardAwareScrollView>
-          </View>
+          </Sheet>
         </KeyboardAvoidingView>
       </Modal>
     </Screen>
@@ -364,43 +391,49 @@ export function CharactersScreen() {
 }
 
 const styles = themedStyles((colors) => StyleSheet.create({
-  headerActions: { flexDirection: "row", alignItems: "center" },
-  iconButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  searchWrap: { padding: spacing.lg, paddingBottom: spacing.sm },
+  pressed: { opacity: 0.6 },
+  grow: { flex: 1 },
+  searchWrap: { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
   errorWrap: { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
-  list: { paddingVertical: spacing.sm },
-  emptyList: { flexGrow: 1 },
-  row: { minHeight: 98, flexDirection: "row", alignItems: "center", gap: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
-  rowPressed: { backgroundColor: colors.surfaceMuted },
-  avatar: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center", backgroundColor: colors.primary },
-  avatarText: { color: colors.onPrimary, fontSize: 22, fontWeight: "700" },
+  list: { paddingHorizontal: spacing.lg, paddingBottom: spacing.lg },
+  emptyList: { flexGrow: 1, paddingHorizontal: spacing.lg },
+  rowGap: { height: spacing.md },
+  row: { flexDirection: "row", alignItems: "center", paddingLeft: spacing.md, paddingRight: spacing.xs },
+  rowMain: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: spacing.md, paddingVertical: spacing.md },
+  avatar: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center", backgroundColor: colors.primary },
+  avatarText: { color: colors.onPrimary, fontSize: 20, fontWeight: "700" },
   rowText: { flex: 1, minWidth: 0, gap: spacing.xs },
   rowActions: { flexDirection: "row", alignItems: "center" },
   nameLine: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
-  name: { flex: 1, color: colors.text, fontSize: 16, fontWeight: "700" },
+  name: { flexShrink: 1, color: colors.text, fontSize: 16, fontWeight: "700" },
   description: { color: colors.textMuted, fontSize: 13, lineHeight: 19 },
   modalBackdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: colors.overlay },
-  modalBody: { maxHeight: "88%", padding: spacing.lg, borderTopLeftRadius: radius.md, borderTopRightRadius: radius.md, backgroundColor: colors.background },
-  modalHeader: { minHeight: 52, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  modalTitle: { color: colors.text, fontSize: 20, fontWeight: "700" },
+  modalBody: { maxHeight: "90%", paddingBottom: spacing.lg },
   // 父层只有 maxHeight，ScrollView 默认不收缩会把超出部分顶出可视区且滚不动，必须允许它收缩。
   formScroll: { flexShrink: 1 },
-  form: { gap: spacing.lg, paddingVertical: spacing.sm },
-  descriptionInput: { minHeight: 180 },
-  switchRow: { minHeight: 50, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  form: { gap: spacing.lg, paddingHorizontal: spacing.lg, paddingTop: spacing.md },
+  descriptionInput: { minHeight: 200 },
+  switchRow: { minHeight: 50, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: spacing.md },
   switchLabel: { color: colors.text, fontSize: 15, fontWeight: "600" },
-  modalActions: { flexDirection: "row", justifyContent: "flex-end", gap: spacing.sm },
+  modalActions: { flexDirection: "row", gap: spacing.sm },
+  fieldLabel: { color: colors.textMuted, fontSize: 13, fontWeight: "600", paddingHorizontal: spacing.xs },
+  chip: {
+    minHeight: 34,
+    justifyContent: "center",
+    paddingHorizontal: spacing.md,
+    borderRadius: 17,
+    backgroundColor: colors.surfaceMuted,
+  },
+  chipActive: { backgroundColor: colors.primary },
+  chipText: { color: colors.text, fontSize: 13, fontWeight: "600" },
+  chipTextActive: { color: colors.onPrimary },
   relationSummary: { color: colors.primary, fontSize: 12 },
-  relationSection: { gap: spacing.md, paddingTop: spacing.lg, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
-  relationTitle: { color: colors.text, fontSize: 16, fontWeight: "700" },
-  relationHint: { color: colors.textMuted, fontSize: 12, lineHeight: 18 },
-  relationRow: { minHeight: 50, flexDirection: "row", alignItems: "center", paddingLeft: spacing.md, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm },
-  relationCopy: { flex: 1, minWidth: 0, paddingVertical: spacing.sm },
+  rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  relationSection: { gap: spacing.md, paddingTop: spacing.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  relationHint: { color: colors.textMuted, fontSize: 13, lineHeight: 19, padding: spacing.md },
+  relationRow: { flexDirection: "row", alignItems: "center", paddingLeft: spacing.lg, paddingRight: spacing.xs },
+  relationCopy: { flex: 1, minWidth: 0, paddingVertical: spacing.md },
   relationName: { color: colors.text, fontSize: 14, fontWeight: "600" },
   relationDescription: { marginTop: 2, color: colors.textMuted, fontSize: 12, lineHeight: 17 },
   relationChoices: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-  relationChoice: { maxWidth: "100%", paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md },
-  relationChoiceActive: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
-  relationChoiceText: { color: colors.textMuted, fontSize: 13 },
-  relationChoiceTextActive: { color: colors.primary, fontWeight: "700" },
 }));

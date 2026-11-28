@@ -67,7 +67,7 @@ import {
   CURRENT_APP_VERSION,
   type AppUpdateInfo,
 } from "@/settings/app-update";
-import { colors, getThemeMode, radius, setThemeMode, spacing, type ThemeMode } from "@/theme";
+import { colors, getThemeMode, radius, setThemeMode, spacing, useResolvedScheme, type ThemeMode } from "@/theme";
 import {
   DEFAULT_CONTEXT_TOKEN_LIMIT,
   DEFAULT_HISTORY_LIMIT,
@@ -181,6 +181,8 @@ function OptionRow<T extends string>({ options, value, onChange }: {
 }
 
 export function SettingsCategoryScreen({ category, onBack }: { category: CategoryScreenKey; onBack: () => void }) {
+  // 订阅明暗：切换模式后整页按当前配色重渲染。
+  useResolvedScheme();
   const projectId = useAppStore((state) => state.currentProjectId);
   const refreshData = useAppStore((state) => state.refreshData);
   const setCurrentProject = useAppStore((state) => state.setCurrentProject);

@@ -10,7 +10,7 @@ import {
 
 import { parseMarkdown, type MarkdownToken } from "@/markdown/markdown-parser";
 
-import { colors, radius, spacing } from "@/theme";
+import { colors, radius, spacing, useResolvedScheme } from "@/theme";
 import { themedStyles } from "@/themed-styles";
 
 /**
@@ -364,10 +364,13 @@ function renderListItems(tokens: MarkdownToken[], start: number, end: number, ke
 
 export function MarkdownView({ content }: { content: string }) {
   // 长对话里每条消息都会渲染，解析结果按内容缓存，流式刷新时不做无谓重建。
+  // 订阅明暗并把它算进缓存依赖：解析结果里带着渲染期的文字颜色，
+  // 只按内容缓存的话切换主题后旧消息仍是旧颜色。
+  const scheme = useResolvedScheme();
   const nodes = useMemo(() => {
     const tokens = parseMarkdown(content);
     return renderBlocks(tokens, 0, tokens.length, "md");
-  }, [content]);
+  }, [content, scheme]);
 
   return <View style={styles.container}>{nodes}</View>;
 }

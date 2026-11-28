@@ -23,7 +23,7 @@ import type { RootStackParamList } from "@/navigation/types";
 import { SettingsCategoryScreen, type SettingsCategory } from "@/screens/settings-category-screen";
 import { WebSearchSettingsScreen } from "@/screens/web-search-settings";
 import { useAppStore } from "@/store/app-store";
-import { colors, radius, spacing } from "@/theme";
+import { colors, radius, spacing, useResolvedScheme } from "@/theme";
 import { themedStyles } from "@/themed-styles";
 import type { Model, OpenAiApiMode, Provider, ProviderType } from "@/types";
 
@@ -58,6 +58,8 @@ const settingsCategories: Array<{
 ];
 
 export function SettingsScreen() {
+  // 订阅明暗：切换模式后整页按当前配色重渲染。
+  useResolvedScheme();
   const rootNavigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const revision = useAppStore((state) => state.dataRevision);
   const refreshData = useAppStore((state) => state.refreshData);
