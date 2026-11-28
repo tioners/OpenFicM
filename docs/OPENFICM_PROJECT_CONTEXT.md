@@ -1,6 +1,6 @@
 # OpenFicM 项目交接记录
 
-最后更新：2026-11-25
+最后更新：2026-11-29
 
 这份文档用于让新的开发窗口快速恢复项目上下文。继续工作前先阅读本文件、根目录 AGENTS.md、README.md 和 mobile-rn/DESIGN.md。
 
@@ -10,7 +10,7 @@ OpenFicM 是 OpenFic 的 React Native Android 独立移动端重构，不是把�
 
 应用不是完全断网产品：作品数据和本地 Agent 运行时在手机上，用户仍可配置任意供应商的模型 API、获取供应商模型列表，并在首次启动时从 GitHub/Hugging Face 获取 Agent、Skill、嵌入和重排资源。API Base URL、Key、模型和供应商均由用户配置。
 
-当前正式版本：0.16.0
+当前正式版本：0.16.0；当前预发布版本：0.17.0-beta.1（2026-11-29，界面重做与四个反馈修复，见下文，未做真机验证）
 
 0.16.0 处理 GitHub issue #6（设置页二级菜单系统返回键）和 #7（上下文按 Token 上限保留、超出时丢弃或生成摘要），见 docs/releases/v0.16.0.md 与下文“0.16.0 发布记录”。0.15.0-beta.1 曾作为预发布用于验证，0.15.0 正式版同代码、版本号去掉 beta 后缀。
 
@@ -20,6 +20,7 @@ GitHub 仓库：
 
 - 源码：https://github.com/tioners/OpenFicM
 - 正式 Release：https://github.com/tioners/OpenFicM/releases/tag/v0.16.0
+- 预发布 Release：https://github.com/tioners/OpenFicM/releases/tag/v0.17.0-beta.1
 - 上游 OpenFic：https://github.com/syrizelink/OpenFic
 - Skill/Agent 内容来源：https://github.com/worldwonderer/oh-story-claudecode
 
@@ -274,6 +275,28 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 - Release 资产 OpenFicM-Android-0.10.3.apk，132,591,768 字节（126.45 MiB），SHA-256 C519D1E444425614669F7782E63C9E4647F35C1099E9780F1AC2EDFA2A8CB47E。
 - 包内核对：Hermes bundle（4,817,492 字节）按 1 字节命中全部 7 个新标识（jumpToBottom、sheetListScroll、questionScroll、formScroll 两处、modelSheetScroll、editSheetScroll、directoryListScroll），确认修复已进包。
 - 未做真机验证：进入定位最新、仅底部跟随、切页保留位置、悬浮按钮、长世界书条目保存、设置页与写作页弹层滚动都要在真机上确认一次。
+
+### 0.17.0-beta.1 发布记录（2026-11-29，预发布）
+
+用户反馈四点：进助手页不显示最新消息；笔记/助手输入框被键盘遮挡；笔记、世界书、角色输入框在深色下是黑字、浅色下反而变白；写作预览缺少上一章/下一章。并要求"如有必要按 iOS 风格重构 UI"。
+
+根因与修法：
+
+- 助手不定位到最新：FlatList 在内容没布局完时 `scrollToEnd`，长对话里被估算高度骗到一半。改为 `inverted` 倒序列表——偏移 0 就是最新消息，进入、切换、新消息天然在底部；按 `activeSession.id` 设 `key`，换对话整表重建。`handleListScroll` 里距底 = `-contentOffset.y`。
+- 输入框颜色：`Field` 之前让调用方的 `style` 整体覆盖默认样式，笔记内容、世界书说明/条目、角色设定这些传了 `style` 的输入框根本没有文字颜色，跟随系统默认色。现在合并样式并显式给 `color`。另外页面根组件都不订阅主题，切换模式后整页停在旧颜色——现在每个 Screen 与 `Header`、`Field`、`MarkdownView` 都调用 `useResolvedScheme()`；`MarkdownView` 的 `useMemo` 依赖加入明暗（解析结果里带着渲染期颜色）。
+- **不要**给 `NavigationContainer` 加 `key={scheme}` 来重挂：主题一换就会被弹回书架标签、设置页二级菜单全部丢失（之前工作区里那版未提交改动就是这么写的，已改掉）。
+- 键盘遮挡：笔记编辑弹层原先只是一个普通 ScrollView，没有任何避让。改为与角色/世界书相同的结构：`KeyboardAvoidingView behavior="height" automaticOffset` 包住弹层，内部用 `KeyboardAwareScrollView`。编辑弹层不再支持点遮罩关闭，避免打字时误触丢内容。
+- 上一章/下一章：`orderedChapters`（卷序→章序拍平）算出相邻章节，预览底部常驻导航条（上一章标题 / 目录 / 下一章标题），走与目录选章相同的 `selectChapter`，保存规则一致；切章后预览回到顶部。
+- iOS 风格重构的范围是**设计令牌 + 共享组件 + 六个主要页面**：`theme.ts` 调色板改为 iOS 分组色系、圆角梯度 `radius.xs/sm/md/lg/xl = 6/8/12/16/22`；`ui.tsx` 重做 `Header`（大标题 + 副标题 + "返回"）、新增 `IconButton`/`Card`/`SectionTitle`/`Sheet`/`SheetHeader`（抓手条）、`Button` 支持 `size="small"`/`icon`/`style`；书架、助手、写作、笔记、角色、世界书六个页面重排为分组卡片。设置、文风库、联网搜索三个页面只补了主题订阅，沿用原布局，只继承新调色板和共享组件——**尚未按新布局重做**。
+- 助手页头部由"作品 / 智能体 / 文风 / 对话"四条横栏合并为一条三个胶囊（对话、模型、文风）。
+
+验证：`npx tsc --noEmit --noUnusedLocals --noUnusedParameters` 通过。**未做真机验证**——键盘避让、倒序列表在 Android 上的实际表现、以及"助手输入框偶尔被遮"（未能从代码里复现出确定的失败路径，本次只修了确定性的笔记弹层）都需要装机确认。
+
+- 发布形态：预发布（`--prerelease`），从工作分支 `feat/beta-0.17` 打标签 `v0.17.0-beta.1`，versionCode 30、versionName `0.17.0-beta.1`；应用内更新检查读 `/releases/latest`，稳定版用户不会被提示升级。真机确认无误后同代码去掉 beta 后缀发 0.17.0 正式版，并把分支快进合入 main。
+- 构建：按第 7 节的方式内联设置签名变量后直接调 `gradlew.bat -I gradle\mirrors.init.gradle assembleRelease --no-daemon`，BUILD SUCCESSFUL（5m57s，583 个任务，无 GGUF）；apksigner v2 通过、证书 `c5dd7c04…`；aapt2 报 versionCode 30、versionName 0.17.0-beta.1、targetSdk 36、仅 arm64-v8a。
+- Release 资产 `OpenFicM-Android-0.17.0-beta.1.apk`，132,957,668 字节（126.80 MiB），SHA-256 `DF1C4E83B893DBBC0A571F6C497CAEB588BFBD7ABB86AFF78AE410D80B7BC62C`；包内 1220 个条目，Hermes bundle（5,183,376 字节）命中本版新增字符串。
+- **不要对这套工程跑 `gradle clean`**：它会把 node_modules 里各库的 `android/build` 生成产物一起清掉，而清理阶段里 `:app:externalNativeBuildCleanDebug` 会在代码生成之前重跑 CMake，直接 BUILD FAILED（缺 `react_codegen_*` / `appmodules` 的 jni 目录）。发布前只删 `android/app/build`（发布脚本的做法），或什么都不删直接 `assembleRelease`。
+- 仓库根目录另有一个调试证书的本地测试包 `OpenFicM-Android-0.16.0-ui-preview.apk`（构建于改动完成后、升版本号之前，未发布、未入库），可以删除。
 
 ### 0.16.0 发布记录
 
