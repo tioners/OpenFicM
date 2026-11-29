@@ -10,7 +10,7 @@ OpenFicM 是 OpenFic 的 React Native Android 独立移动端重构，不是把�
 
 应用不是完全断网产品：作品数据和本地 Agent 运行时在手机上，用户仍可配置任意供应商的模型 API、获取供应商模型列表，并在首次启动时从 GitHub/Hugging Face 获取 Agent、Skill、嵌入和重排资源。API Base URL、Key、模型和供应商均由用户配置。
 
-当前正式版本：0.16.0；当前预发布版本：0.17.0-beta.1（2026-11-29，界面重做与四个反馈修复，见下文，未做真机验证）
+当前正式版本：0.17.0（2026-11-29）。0.17.0-beta.1 是同一份代码的预发布版，已在真机上试用通过后才发正式版。
 
 0.16.0 处理 GitHub issue #6（设置页二级菜单系统返回键）和 #7（上下文按 Token 上限保留、超出时丢弃或生成摘要），见 docs/releases/v0.16.0.md 与下文“0.16.0 发布记录”。0.15.0-beta.1 曾作为预发布用于验证，0.15.0 正式版同代码、版本号去掉 beta 后缀。
 
@@ -19,7 +19,7 @@ OpenFicM 是 OpenFic 的 React Native Android 独立移动端重构，不是把�
 GitHub 仓库：
 
 - 源码：https://github.com/tioners/OpenFicM
-- 正式 Release：https://github.com/tioners/OpenFicM/releases/tag/v0.16.0
+- 正式 Release：https://github.com/tioners/OpenFicM/releases/tag/v0.17.0
 - 预发布 Release：https://github.com/tioners/OpenFicM/releases/tag/v0.17.0-beta.1
 - 上游 OpenFic：https://github.com/syrizelink/OpenFic
 - Skill/Agent 内容来源：https://github.com/worldwonderer/oh-story-claudecode
@@ -275,6 +275,13 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 - Release 资产 OpenFicM-Android-0.10.3.apk，132,591,768 字节（126.45 MiB），SHA-256 C519D1E444425614669F7782E63C9E4647F35C1099E9780F1AC2EDFA2A8CB47E。
 - 包内核对：Hermes bundle（4,817,492 字节）按 1 字节命中全部 7 个新标识（jumpToBottom、sheetListScroll、questionScroll、formScroll 两处、modelSheetScroll、editSheetScroll、directoryListScroll），确认修复已进包。
 - 未做真机验证：进入定位最新、仅底部跟随、切页保留位置、悬浮按钮、长世界书条目保存、设置页与写作页弹层滚动都要在真机上确认一次。
+
+### 0.17.0 发布记录（2026-11-29，正式版）
+
+- 同代码的 0.17.0-beta.1 经用户真机试用通过后发布：只把版本号改为 `0.17.0`、versionCode 31，无其它代码改动。工作分支 `feat/beta-0.17` 快进合入 main 后在 main 上打标签 `v0.17.0`。
+- 构建：直接 `assembleRelease --no-daemon`（没有 clean），BUILD SUCCESSFUL（1m33s，583 个任务，无 GGUF）；apksigner v2 通过、证书 `c5dd7c04…`；aapt2 报 versionCode 31、versionName 0.17.0、仅 arm64-v8a。
+- Release 资产 `OpenFicM-Android-0.17.0.apk`，132,957,652 字节（126.80 MiB），SHA-256 `FAA710B61B2BB9D3C8EC11E9BD5DEA92F088BBEB11ABEF26C5401D6BE6145A03`；包内 1220 个条目，Hermes bundle（5,183,376 字节）命中本版新增字符串。
+- 仍待跟进：“助手输入框偶尔被键盘挡住”未找到确定触发路径，本版未改；用户若再反馈，按发布说明里的方式收集操作步骤。
 
 ### 0.17.0-beta.1 发布记录（2026-11-29，预发布）
 
