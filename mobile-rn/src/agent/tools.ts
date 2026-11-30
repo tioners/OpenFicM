@@ -168,7 +168,7 @@ export const agentTools: AgentToolDefinition[] = [
   },
   {
     name: "activate_skill",
-    description: "按名称加载一个已启用技能的完整专业指令；任务符合技能说明时应先调用",
+    description: "读取一个已启用技能的完整专业指令。任务落在某个技能的描述范围内时必须先调用，再按返回的指令执行；不要等用户点名技能，也不要只凭技能名称猜测做法",
     parameters: {
       type: "object",
       properties: { skill_name: { type: "string", description: "可用技能列表中的完整名称" } },

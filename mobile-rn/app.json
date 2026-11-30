@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "OpenFicM",
+    "name": "OpenFicM Beta",
     "slug": "openficm",
-    "version": "0.17.0",
+    "version": "0.17.1-beta.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -10,8 +10,8 @@
       "supportsTablet": true
     },
     "android": {
-      "package": "com.openfic.mobile",
-      "versionCode": 22,
+      "package": "com.openfic.mobile.beta",
+      "versionCode": 1,
       "softwareKeyboardLayoutMode": "resize",
       "blockedPermissions": [
         "android.permission.READ_EXTERNAL_STORAGE",
@@ -46,7 +46,9 @@
             "usesCleartextTraffic": true,
             "buildArchs": [
               "arm64-v8a"
-            ]
+            ],
+            "enableMinifyInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true
           }
         }
       ],

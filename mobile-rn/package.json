@@ -1,6 +1,6 @@
 {
   "name": "openficm",
-  "version": "0.17.0",
+  "version": "0.17.1-beta.1",
   "main": "index.ts",
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",
@@ -49,7 +49,10 @@
     "type-check": "tsc --noEmit",
     "android:prebuild": "expo prebuild --platform android",
     "android:apk": "cd android && gradlew.bat assembleRelease",
-    "android:apk:debug": "cd android && gradlew.bat assembleStandalone"
+    "android:apk:debug": "cd android && gradlew.bat assembleStandalone",
+    "postinstall": "node scripts/prune-llama-variants.js",
+    "llama:native": "node scripts/fetch-llama-native.js",
+    "beta:apk": "cd android && gradlew.bat assembleRelease"
   },
   "expo": {
     "doctor": {

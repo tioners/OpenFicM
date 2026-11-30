@@ -320,6 +320,10 @@ function isWritingRequest(content: string): boolean {
  * 只保留两类**用户明确说出技能名**的场景自动激活：文风蒸馏与文风进化。
  * 其余技能一律交给模型依据提示词里的技能清单自行 activate_skill——
  * 按关键词猜任务类型会在模型开口前就把对话推向"执行"，与上游"先澄清再动手"冲突。
+ *
+ * 注意：这里的判断只承担"用户点名时兜底激活"，不能替代提示词里的主动激活指引。
+ * 智能体定义本身不提技能，若提示词也不给出触发条件，模型就只在用户说出技能名时
+ * 才调用 activate_skill，表现出来就是"不主动用技能"。
  */
 function requiredSkillForRequest(
   catalog: RuntimeCatalog,
@@ -437,7 +441,7 @@ function systemPrompt(input: {
 
   const skills = enabledSkillsForAgent(input.catalog, input.agent);
   if (skills.length) {
-    sections.push(`可按需激活的技能：\n${skills.map((skill) => `- ${skill.name}（${skill.id}）：${skill.description}`).join("\n")}`);
+    sections.push(`可按需激活的技能：\n${skills.map((skill) => `- ${skill.name}（${skill.id}）：${skill.description}`).join("\n")}\n\n动用技能的门槛：只要本轮任务落在某个技能的描述范围内，就先用 activate_skill 读取它的完整指令，再按该指令执行。不要等用户说出技能名，也不要凭对技能名称的猜测直接动手——技能指令往往规定了用户没有明说的检查项、禁用写法和交付格式，跳过它就会交出不符合要求的稿子。技能与用户本轮明确要求冲突时，以用户为准。`);
   }
   const delegates = enabledDelegates(input.catalog, input.agent);
   if (delegates.length) {

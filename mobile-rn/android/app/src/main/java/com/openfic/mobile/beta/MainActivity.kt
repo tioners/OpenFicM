@@ -1,4 +1,4 @@
-package com.openfic.mobile
+package com.openfic.mobile.beta
 
 import android.os.Build
 import android.os.Bundle
