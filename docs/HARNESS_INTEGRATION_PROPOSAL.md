@@ -81,7 +81,7 @@ APK 验证：`node scripts/inspect-harness-apk.mjs <APK> --require-both --requir
 
 因此当前 staging 只允许 `--personal-test`，未经明确再分发授权，不把含 AGY 二进制的 APK 上传到公开 GitHub Release。可继续公开项目自己的适配代码；公开运行包方案须先取得授权，或经用户同意改为由用户在手机本地从官方来源安装运行时。
 
-GitHub 项目发布权限已确认可用。适配源码通过独立 cli-harness-beta 分支维护，不改动 main。公开双内核 APK 仍受 AGY 再分发授权未确认限制。本地候选版本已提升为 `0.18.0-cli-beta.1`（Android versionCode 2），尚未发布；发布说明草稿单列在 `DUAL_KERNEL_BETA_RELEASE_DRAFT.md`，不叙述特定服务商故障。
+GitHub 项目发布权限已确认可用。适配源码通过独立 cli-harness-beta 分支维护，不改动 main。公开双内核 APK 仍受 AGY 再分发授权未确认限制。本地候选版本已提升为 `0.18.0-cli-beta.1`（Android versionCode 2），本次仅公开源码预览、未公开 APK；发布说明草稿单列在 `DUAL_KERNEL_BETA_RELEASE_DRAFT.md`，不叙述特定服务商故障。
 
 实验分支基础应用 ID 为 `com.openfic.mobile.beta.cli`，本地预览为 `com.openfic.mobile.beta.cli.harnesspreview`；Java namespace 与入口类保持原值。所有构建类型均不覆盖普通版，可并排安装。两版数据隔离，迁移测试作品请用导出/导入，不要卸载原应用。
 
