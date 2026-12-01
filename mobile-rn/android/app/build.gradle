@@ -2,7 +2,6 @@ apply plugin: "com.android.application"
 apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
 
-def hasHarnessRuntime = file("src/main/jniLibs/arm64-v8a/libopenficm_agy.so").isFile() || file("src/main/jniLibs/arm64-v8a/libopenficm_codex.so").isFile()
 def projectRoot = rootDir.getAbsoluteFile().getParentFile().getAbsolutePath()
 def releaseStoreFile = System.getenv("OPENFICM_RELEASE_STORE_FILE")
 def releaseStorePassword = System.getenv("OPENFICM_RELEASE_STORE_PASSWORD")
@@ -108,8 +107,8 @@ android {
        applicationId 'com.openfic.mobile.beta.cli'
         minSdkVersion 28
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2
-        versionName "0.18.0-cli-beta.1"
+        versionCode 3
+        versionName "0.18.0-cli-beta.2"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
@@ -151,14 +150,15 @@ android {
     }
     packagingOptions {
         jniLibs {
-            keepDebugSymbols += ["**/libopenficm_agy.so", "**/libopenficm_codex.so", "**/libopenficm_launcher.so"]
-            def enableLegacyPackaging = findProperty('expo.useLegacyPackaging') ?: 'false'
-            // CLI 作为 APK 安装时的 native library 提取，不能从可写 filesDir 执行。
-            useLegacyPackaging (hasHarnessRuntime || enableLegacyPackaging.toBoolean())
+            excludes += ["**/libopenficm_agy.so", "**/libopenficm_codex.so"]
+            keepDebugSymbols += ["**/libopenficm_launcher.so"]
+            // Only the tiny launcher ships in the host; CLI payloads are optional components.
+            useLegacyPackaging true
         }
     }
+    sourceSets.main.assets.srcDir(layout.buildDirectory.dir("generated/harnessRuntimeTemplates"))
     androidResources {
-        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~'
+        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~:agy.json:codex.json'
     }
 }
 
@@ -185,6 +185,7 @@ android {
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
+    implementation("com.android.tools.build:apksig:8.12.0")
 
     def isGifEnabled = (findProperty('expo.gif.enabled') ?: "") == "true";
     def isWebpEnabled = (findProperty('expo.webp.enabled') ?: "") == "true";
@@ -210,3 +211,17 @@ dependencies {
         implementation jscFlavor
     }
 }
+
+// Templates contain no CLI, credentials, executable code, or shared signing keys.
+def runtimeTemplates = tasks.register("generateHarnessRuntimeTemplates", Exec) {
+    def generator = file("../../scripts/build-runtime-templates.mjs")
+    def templateOutput = layout.buildDirectory.dir("generated/harnessRuntimeTemplates").get().asFile
+    inputs.file(generator)
+    inputs.property("buildTools", rootProject.ext.buildToolsVersion)
+    inputs.property("compileSdk", rootProject.ext.compileSdkVersion)
+    outputs.dir(templateOutput)
+    commandLine "node", generator.absolutePath, "--sdk-root", android.sdkDirectory.absolutePath,
+        "--build-tools", rootProject.ext.buildToolsVersion.toString(), "--api", rootProject.ext.compileSdkVersion.toString(),
+        "--output", templateOutput.absolutePath
+}
+tasks.named("preBuild").configure { dependsOn(runtimeTemplates) }

@@ -1,6 +1,6 @@
 import type { ProviderType, OpenAiApiMode } from "@/types";
 
-/** native 仅用于兼容现有助手；需要移植的真实 CLI 内核为 agy / codex。 */
+/** 原版为默认创作内核；Codex / AGY 为用户明确选择的本地 CLI 内核。 */
 export type AssistantKernel = "native" | "agy" | "codex";
 export type CliKernel = Exclude<AssistantKernel, "native">;
 export type KernelAvailability = Record<CliKernel, { available: boolean; reason?: string }>;
@@ -12,9 +12,9 @@ export interface KernelModelProfile {
 }
 
 export const ASSISTANT_KERNEL_LABELS: Record<AssistantKernel, string> = {
-  native: "现有内置助手",
-  agy: "Antigravity CLI (AGY)",
-  codex: "Codex CLI",
+  native: "原版内核（默认）",
+  agy: "AGY 内核（Antigravity CLI）",
+  codex: "Codex 内核（CLI）",
 };
 
 export class KernelConfigurationError extends Error {

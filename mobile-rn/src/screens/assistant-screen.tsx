@@ -885,10 +885,15 @@ export function AssistantScreen() {
                 <AgentTraceView trace={liveTrace} defaultExpanded />
               </View>
             ) : null}
-            ListEmptyComponent={models.length ? (
-              <EmptyState title="告诉助手你想续写、修改或检索什么" />
-            ) : (
-              <EmptyState title="请先配置供应商并添加模型" action={<Button label="打开模型设置" onPress={() => navigation.navigate("Settings")} />} />
+            // FlatList 将反转样式注入空态根元素；EmptyState 不接收 style，必须由原生 View 承接。
+            ListEmptyComponent={(
+              <View style={styles.emptyContent}>
+                {models.length ? (
+                  <EmptyState title="告诉助手你想续写、修改或检索什么" />
+                ) : (
+                  <EmptyState title="请先配置供应商并添加模型" action={<Button label="打开模型设置" onPress={() => navigation.navigate("Settings")} />} />
+                )}
+              </View>
             )}
             renderItem={({ item }) => {
               const messageRetry = retryRequestForMessage(item, messages, activeSession, selection, activeAgentId);
@@ -1198,6 +1203,7 @@ const styles = themedStyles((colors) => StyleSheet.create({
   messages: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.md },
   liveTrace: { marginTop: spacing.md },
   emptyMessages: { flexGrow: 1 },
+  emptyContent: { flex: 1 },
   jumpToBottom: {
     position: "absolute",
     right: spacing.lg,

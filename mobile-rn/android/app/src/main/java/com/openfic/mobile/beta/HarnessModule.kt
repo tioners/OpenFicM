@@ -24,6 +24,15 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
   private val sessions = ConcurrentHashMap<String, Session>()
   private val lock = Any()
   private var starting = false
+  private var maintaining = false
+  private val runtimeInstaller = RuntimeInstaller(context) { kernel, stage, percent, message ->
+    if (context.hasActiveReactInstance()) {
+      val event = Arguments.createMap()
+      event.putString("kernel", kernel); event.putString("stage", stage)
+      event.putInt("percent", percent); event.putString("message", message)
+      context.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java).emit("OpenFicMHarnessRuntimeEvent", event)
+    }
+  }
   private class SetupError(message: String) : IllegalArgumentException(message)
   private val root get() = File(context.filesDir, "harness").canonicalFile
 
@@ -45,6 +54,8 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
 
   private fun executable(kernel: String): File {
     val name = when (kernel) { "agy" -> "libopenficm_agy.so"; "codex" -> "libopenficm_codex.so"; else -> throw IllegalArgumentException("Unknown kernel") }
+    runtimeInstaller.executable(kernel)?.let { return it }
+    // 同内核旧版捆绑文件兼容；绝不切换为其他内核。
     val dir = File(context.applicationInfo.nativeLibraryDir).canonicalFile
     val file = File(dir, name).canonicalFile
     require(file.parentFile == dir) { "Invalid runtime path" }
@@ -67,38 +78,86 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
   @ReactMethod fun status(promise: Promise) {
     io.execute {
       val result = Arguments.createMap()
-      for (kernel in listOf("agy", "codex")) {
-        val row = Arguments.createMap(); val file = executable(kernel)
-        row.putBoolean("installed", file.isFile)
-        row.putBoolean("available", false)
-        val catalogReady = kernel != "codex" || try { context.assets.list("harness")?.contains("codex-model-catalog.json") == true } catch (_: Exception) { false }
-        if (!file.isFile || !file.canExecute() || !launcher().isFile || !catalogReady) {
-          row.putString("reason", "当前 APK 未安装可执行的 $kernel Android 内核")
-        } else {
-          var process: Process? = null
-          try {
-            val probeHome = File(root, "probe/$kernel").apply { mkdirs() }
-            val builder = ProcessBuilder(file.absolutePath, "--version").directory(probeHome).redirectErrorStream(true)
-            // 探测不能使用/继承账号或 API 认证。
-            val originalPath = builder.environment()["PATH"] ?: "/system/bin"
-            builder.environment().clear()
-            builder.environment().putAll(mapOf("PATH" to originalPath, "HOME" to probeHome.absolutePath, "CODEX_HOME" to probeHome.absolutePath, "TMPDIR" to context.cacheDir.absolutePath))
-            val running = builder.start(); process = running
-            val output = StringBuilder()
-            val reader = Thread { running.inputStream.bufferedReader().use { r -> val chars = CharArray(512); var n = r.read(chars); while (n >= 0) { synchronized(output) { if (output.length < 2048) output.append(chars, 0, minOf(n, 2048 - output.length)) }; n = r.read(chars) } } }
-            reader.isDaemon = true; reader.start()
-            if (!process.waitFor(8, TimeUnit.SECONDS)) throw IllegalStateException("Probe timeout")
-            reader.join(500)
-            val text = synchronized(output) { output.toString().trim() }
-            if (process.exitValue() != 0 || !Regex("\\d+\\.\\d+").containsMatchIn(text)) throw IllegalStateException("Probe failed")
-            row.putBoolean("available", true); row.putString("version", text.take(180))
-          } catch (_: Exception) { row.putString("reason", "$kernel 已打包但启动探测失败，需要检查 ABI、Android 执行限制和系统版本") }
-          finally { process?.destroy(); if (process?.isAlive == true) process.destroyForcibly() }
-        }
+      for (kernel in listOf("codex", "agy")) {
+        val row = Arguments.createMap()
+        row.putBoolean("installed", false); row.putBoolean("available", false)
+        row.putString("lastInstallMessage", runtimeInstaller.lastMessage(kernel))
+        row.putBoolean("installPending", runtimeInstaller.hasPendingInstall())
+        try {
+          if (runtimeInstaller.hasComponent(kernel)) {
+            row.putBoolean("installed", true); row.putString("source", "downloaded")
+          }
+          val metadata = runtimeInstaller.installed(kernel)
+          val file = executable(kernel)
+          row.putBoolean("installed", file.isFile)
+          if (metadata != null) row.putString("installedVersion", metadata.getString("version"))
+          row.putString("source", if (metadata != null) "downloaded" else if (file.isFile) "bundled" else "none")
+          val catalogReady = kernel != "codex" || context.assets.list("harness")?.contains("codex-model-catalog.json") == true
+          if (!file.isFile || !file.canExecute() || !launcher().isFile || !catalogReady) {
+            row.putString("reason", "尚未安装可执行的 $kernel Android 内核，请在此按需获取")
+          } else if (synchronized(lock) { starting || sessions.isNotEmpty() || maintaining } || runtimeInstaller.hasPendingInstall()) {
+            row.putString("reason", "内核任务或安装正在进行，请完成后重新探测")
+          } else {
+            var process: Process? = null
+            try {
+              val probeHome = File(root, "probe/$kernel").apply { mkdirs() }
+              val builder = ProcessBuilder(file.absolutePath, "--version").directory(probeHome).redirectErrorStream(true)
+              val originalPath = builder.environment()["PATH"] ?: "/system/bin"
+              builder.environment().clear()
+              builder.environment().putAll(mapOf("PATH" to originalPath, "HOME" to probeHome.absolutePath, "CODEX_HOME" to probeHome.absolutePath, "TMPDIR" to context.cacheDir.absolutePath))
+              val running = builder.start(); process = running
+              val output = StringBuilder()
+              val reader = Thread { try { running.inputStream.bufferedReader().use { r ->
+                val chars = CharArray(512); var n = r.read(chars)
+                while (n >= 0) { synchronized(output) { if (output.length < 2048) output.append(chars, 0, minOf(n, 2048 - output.length)) }; n = r.read(chars) }
+              } } catch (_: Exception) {} }
+              reader.isDaemon = true; reader.start()
+              if (!running.waitFor(8, TimeUnit.SECONDS)) throw IllegalStateException("Probe timeout")
+              reader.join(500)
+              val text = synchronized(output) { output.toString().trim() }
+              if (running.exitValue() != 0 || !Regex("\\d+\\.\\d+").containsMatchIn(text)) throw IllegalStateException("Probe failed")
+              row.putBoolean("available", true); row.putString("version", text.take(180))
+            } catch (_: Exception) { row.putString("reason", "$kernel 已安装但启动探测失败，请检查 ABI、Android 执行限制和系统版本") }
+            finally { process?.destroy(); if (process?.isAlive == true) process.destroyForcibly() }
+          }
+        } catch (e: Exception) { row.putString("reason", e.message ?: "读取内核组件失败") }
+        catch (_: LinkageError) { row.putString("reason", "当前系统无法加载内核安装组件") }
         result.putMap(kernel, row)
       }
       promise.resolve(result)
     }
+  }
+
+  private fun maintainRuntime(promise: Promise, action: () -> JSONObject) {
+    synchronized(lock) {
+      if (starting || sessions.isNotEmpty() || maintaining || runtimeInstaller.hasPendingInstall()) {
+        promise.reject("RUNTIME_BUSY", "请先停止 CLI 创作任务并完成系统安装确认，再管理内核"); return
+      }
+      maintaining = true
+    }
+    io.execute {
+      try {
+        val data = action(); val result = Arguments.createMap()
+        data.keys().forEach { key -> when (val value = data.get(key)) {
+          is String -> result.putString(key, value)
+          is Boolean -> result.putBoolean(key, value)
+          is Number -> result.putDouble(key, value.toDouble())
+        } }
+        promise.resolve(result)
+      } catch (e: Exception) { promise.reject("RUNTIME_INSTALL", e.message ?: "内核获取失败，请检查网络、空间和系统安装权限") }
+      catch (_: LinkageError) { promise.reject("RUNTIME_SIGNING", "此 Android 系统无法加载本机签名组件，请反馈系统版本") }
+      finally { synchronized(lock) { maintaining = false } }
+    }
+  }
+  @ReactMethod fun checkRuntimeUpdate(kernel: String, promise: Promise) = maintainRuntime(promise) { runtimeInstaller.checkUpdate(kernel) }
+  @ReactMethod fun installRuntime(kernel: String, promise: Promise) = maintainRuntime(promise) { runtimeInstaller.install(kernel) }
+  @ReactMethod fun cancelRuntimeInstall(promise: Promise) { runtimeInstaller.cancel(); promise.resolve(null) }
+  @ReactMethod fun openRuntimeInstallPermission(promise: Promise) {
+    try { runtimeInstaller.openPermission(); promise.resolve(null) }
+    catch (_: Exception) { promise.reject("RUNTIME_PERMISSION", "无法打开系统安装权限页面，请在系统设置中允许此应用安装未知应用") }
+  }
+  @ReactMethod fun uninstallRuntime(kernel: String, promise: Promise) = maintainRuntime(promise) {
+    runtimeInstaller.uninstall(kernel); JSONObject().put("kernel", kernel)
   }
 
   private fun hash(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
@@ -112,7 +171,7 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
 
   @ReactMethod fun start(options: ReadableMap, promise: Promise) {
     synchronized(lock) {
-      if (starting || sessions.isNotEmpty()) { promise.reject("HARNESS_BUSY", "已有手机 CLI 任务在运行，请先停止"); return }
+      if (starting || sessions.isNotEmpty() || maintaining || runtimeInstaller.hasPendingInstall()) { promise.reject("HARNESS_BUSY", "已有手机 CLI 任务或内核安装在进行，请先停止任务或完成安装确认"); return }
       starting = true
     }
     io.execute {
@@ -225,7 +284,7 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
       } catch (e: Exception) {
         try { mcp?.close() } catch (_: Exception) {}
         process?.destroy(); if (process?.isAlive == true) process.destroyForcibly()
-        promise.reject("HARNESS_START", if (e is SetupError) e.message else "手机 CLI 启动失败（${e.javaClass.simpleName}），请检查已打包内核与配置；未回退到内置助手")
+        promise.reject("HARNESS_START", if (e is SetupError) e.message else "手机 CLI 启动失败（${e.javaClass.simpleName}），请检查已安装内核与配置；未回退到内置助手")
       } finally { synchronized(lock) { starting = false } }
     }
   }
@@ -244,5 +303,5 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
   @ReactMethod fun stop(runId: String, promise: Promise) {
     io.execute { sessions[runId]?.close(); promise.resolve(null) }
   }
-  override fun invalidate() { sessions.values.toList().forEach { it.close() }; io.shutdownNow(); super.invalidate() }
+  override fun invalidate() { runtimeInstaller.cancel(); sessions.values.toList().forEach { it.close() }; io.shutdownNow(); super.invalidate() }
 }

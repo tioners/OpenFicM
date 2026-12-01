@@ -4,7 +4,11 @@ These are project-owned build helpers and a portability patch, not downloaded CL
 
 ## Separate experimental edition
 
-This is the CLI-spliced experiment on `cli-harness-beta`, version `0.18.0-cli-beta.1`, not the normal release. It is not recommended unless special API requirements need CLI integration. All app IDs are separate from the normal edition.
+This is the CLI-spliced experiment on `cli-harness-beta`, version `0.18.0-cli-beta.2`, not the normal release. It is not recommended unless special API requirements need CLI integration. All app IDs are separate from the normal edition.
+
+## On-demand components
+
+The host APK retains the default original assistant and adapters, but excludes Codex / AGY binaries. The user chooses the kernel per model and explicitly downloads/installs optional runtime components. See `docs/CLI_ON_DEMAND_INSTALLATION.md` at the repository root. The device signs its own component with AndroidKeyStore; no shared signing key is embedded. AGY is fetched directly from Google, not from project release assets. This is implemented but not phone-verified.
 
 ## Codex
 
@@ -25,7 +29,7 @@ The official Codex LICENSE and NOTICE are preserved under `licenses/` and includ
 
 ## AGY
 
-The staging script accepts only a verified official Android ARM64 manifest/archive and validates SHA-512, ELF interpreter and 16 KiB LOAD alignment. `--personal-test` is deliberately required. Public repository visibility is not a redistribution license: do not publish downloaded AGY binaries without explicit applicable authorization.
+The legacy staging script is retained for personal local inspection only; staged AGY files are excluded from host packaging. The on-demand installer accepts only the official Android ARM64 manifest/archive and validates SHA-512, ELF interpreter and 16 KiB LOAD alignment. Public repository visibility is not a redistribution license: do not publish downloaded AGY binaries without explicit applicable authorization.
 
 ## Launcher
 

@@ -1,9 +1,13 @@
 import { CliExperimentalNotice } from "@/components/cli-experimental-notice";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, AppState, Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { Button, ErrorNotice, SheetBackdrop } from "@/components/ui";
-import { ASSISTANT_KERNEL_LABELS, assertKernelCompatibility, type AssistantKernel } from "@/agent/harness/kernel-policy";
-import { getHarnessStatuses, type HarnessStatuses } from "@/agent/harness/native-bridge";
+import { ASSISTANT_KERNEL_LABELS, assertKernelCompatibility, type AssistantKernel, type CliKernel } from "@/agent/harness/kernel-policy";
+import {
+  cancelRuntimeInstall, checkRuntimeUpdate, getHarnessStatuses, installRuntime,
+  openRuntimeInstallPermission, subscribeRuntimeInstall, uninstallRuntime,
+  type HarnessRuntimeEvent, type HarnessStatuses,
+} from "@/agent/harness/native-bridge";
 import { getModelAssistantKernel, setModelAssistantKernel } from "@/settings/assistant-kernels";
 import { colors, radius, spacing } from "@/theme";
 import { themedStyles } from "@/themed-styles";
@@ -12,26 +16,70 @@ import type { Model, Provider } from "@/types";
 export function HarnessStatusPanel() {
   const [statuses, setStatuses] = useState<HarnessStatuses | null>(null);
   const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState<CliKernel | null>(null);
+  const [progress, setProgress] = useState<HarnessRuntimeEvent | null>(null);
+  const [updates, setUpdates] = useState<Partial<Record<CliKernel, string>>>({});
   const [error, setError] = useState("");
   const refresh = useCallback(async () => {
-    setLoading(true); setError("");
-    try { setStatuses(await getHarnessStatuses()); } catch (e) { setError(e instanceof Error ? e.message : "读取 CLI 状态失败"); }
+    setLoading(true);
+    try { setStatuses(await getHarnessStatuses()); }
+    catch (e) { setError(e instanceof Error ? e.message : "读取 CLI 状态失败"); }
     finally { setLoading(false); }
   }, []);
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    void refresh();
+    const unsubscribe = subscribeRuntimeInstall(setProgress);
+    const appState = AppState.addEventListener("change", state => { if (state === "active") void refresh(); });
+    return () => { unsubscribe(); appState.remove(); };
+  }, [refresh]);
+  const act = async (kernel: CliKernel, operation: "install" | "check" | "uninstall") => {
+    setBusy(kernel); setError(""); setProgress(null);
+    try {
+      if (operation === "check") {
+        const release = await checkRuntimeUpdate(kernel);
+        setUpdates(old => ({ ...old, [kernel]: release.version === release.installedVersion ? `已是当前版本 ${release.version}` : `可获取版本 ${release.version}` }));
+      } else if (operation === "install") await installRuntime(kernel);
+      else await uninstallRuntime(kernel);
+    } catch (e) { setError(e instanceof Error ? e.message : "内核操作失败"); }
+    finally { setBusy(null); await refresh(); }
+  };
+  const confirmInstall = (kernel: CliKernel) => Alert.alert(
+    `获取 ${ASSISTANT_KERNEL_LABELS[kernel]}`,
+    kernel === "agy"
+      ? "由本手机直接从 Google 官方来源下载 AGY，不经过项目镜像；第三方条款仍适用。本应用会在本机组装并签名内核组件，请随后在系统安装页面确认。无需会员登录。下载及安装需额外空间，建议使用 Wi-Fi 并预留至少 1.5 GB。"
+      : "下载基于官方开源 Codex 编译的 OpenFicM Android ARM64 运行包，保留许可说明。请随后确认安装独立内核组件。下载及安装需额外空间，建议使用 Wi-Fi 并预留至少 2 GB。",
+    [{ text: "取消", style: "cancel" }, { text: "获取并安装", onPress: () => void act(kernel, "install") }],
+  );
   return <>
     <CliExperimentalNotice />
     <View style={styles.panel}>
-      <Text style={styles.title}>手机本地 CLI 内核</Text>
-      <Text style={styles.hint}>每个模型可独立选择 AGY 或 Codex。无需电脑、远程服务或会员登录；未安装的内核不会回退成普通聊天助手。</Text>
-      {(["agy", "codex"] as const).map(kernel => <View key={kernel} style={styles.statusRow}>
-        <Text style={styles.optionTitle}>{ASSISTANT_KERNEL_LABELS[kernel]}</Text>
-        <Text style={styles.hint}>{statuses ? statuses[kernel].available ? `启动探测通过 · ${statuses[kernel].version ?? "版本未知"}` : statuses[kernel].reason ?? "本地内核不可用" : "正在探测"}</Text>
-        </View>)}
-    <Text style={styles.hint}>oh-story 使用已安装且启用的技能内容。启动探测不等于模型 API 测试。运行包须包含在安装的 APK 中，不能通过下载到可写目录来执行。</Text>
-    {error ? <ErrorNotice message={error} /> : null}
-    <Button label="重新探测内核" onPress={() => void refresh()} loading={loading} />
-  </View>
+      <Text style={styles.title}>三个创作助手内核</Text>
+      <Text style={styles.hint}>在每个模型的“助手内核”中自行选择：原版（默认）、Codex 或 AGY。原版无需下载；两个 CLI 按需获取，在手机本地运行，不依赖电脑或远程服务，不自动换内核。</Text>
+      <View style={styles.statusRow}>
+        <Text style={styles.optionTitle}>{ASSISTANT_KERNEL_LABELS.native}</Text>
+        <Text style={styles.hint}>随应用提供 · 默认可用 · 配置模型后即可创作</Text>
+      </View>
+      {(["codex", "agy"] as const).map(kernel => {
+        const status = statuses?.[kernel];
+        return <View key={kernel} style={styles.statusRow}>
+          <Text style={styles.optionTitle}>{ASSISTANT_KERNEL_LABELS[kernel]}</Text>
+          <Text style={styles.hint}>{status ? status.available ? `启动探测通过 · ${status.version ?? status.installedVersion ?? "版本未知"}` : status.reason ?? "尚未获取" : "正在探测"}</Text>
+          {status?.lastInstallMessage ? <Text style={styles.hint}>{status.lastInstallMessage}</Text> : null}
+          {updates[kernel] ? <Text style={styles.hint}>{updates[kernel]}</Text> : null}
+          {progress?.kernel === kernel ? <Text accessibilityLiveRegion="polite" style={styles.hint}>{progress.message}{progress.percent >= 0 ? ` · ${progress.percent}%` : ""}</Text> : null}
+          <View style={styles.actions}>
+            <Button label={status?.installed ? "重新获取 / 更新" : "获取内核"} disabled={loading || busy !== null || Boolean(status?.installPending)} onPress={() => confirmInstall(kernel)} />
+            <Button label="检查更新" disabled={loading || busy !== null || Boolean(status?.installPending)} onPress={() => void act(kernel, "check")} />
+            {status?.source === "downloaded" ? <Button label="卸载组件" disabled={busy !== null || Boolean(status.installPending)} onPress={() => Alert.alert("卸载内核组件", "作品不会被删除；本模型仍保留内核选择，重新获取后才能继续使用。", [{ text: "取消", style: "cancel" }, { text: "打开系统卸载", style: "destructive", onPress: () => void act(kernel, "uninstall") }])} /> : null}
+          </View>
+        </View>;
+      })}
+      <Text style={styles.hint}>首次获取前请允许安装内核组件。下载完成后必须由你确认系统安装。主 APK 不捆绑 CLI 大文件；内核只从系统安装目录执行。仅支持 Android ARM64，系统兼容性待用户反馈。oh-story 使用已启用的技能内容；启动探测不等于模型 API 测试。</Text>
+      {busy ? <Button label="取消获取 / 检查" onPress={() => void cancelRuntimeInstall().catch(e => setError(e instanceof Error ? e.message : "取消失败"))} /> : null}
+      {error ? <ErrorNotice message={error} /> : null}
+      <Button label="允许安装内核组件" onPress={() => void openRuntimeInstallPermission().catch(e => setError(e instanceof Error ? e.message : "打开权限设置失败"))} />
+      <Button label="重新探测内核" onPress={() => void refresh()} loading={loading} disabled={busy !== null} />
+    </View>
   </>;
 }
 
@@ -65,14 +113,14 @@ export function ModelKernelPicker({ model, provider, onClose, onSaved }: { model
     <View style={styles.sheet}>
       <Text style={styles.title}>选择创作助手内核</Text>
       <Text style={styles.hint}>{model?.name} · {model?.modelId}</Text>
-      {loading ? <ActivityIndicator color={colors.primary} /> : (["agy", "codex", "native"] as const).map(kernel => {
+      {loading ? <ActivityIndicator color={colors.primary} /> : (["native", "codex", "agy"] as const).map(kernel => {
         const invalid = compatibility(kernel);
         return <Pressable key={kernel} accessibilityRole="radio" accessibilityState={{ checked: selected === kernel, disabled: Boolean(invalid) }} onPress={() => { if (invalid) setError(invalid); else { setSelected(kernel); setError(""); } }} style={[styles.option, selected === kernel && styles.selected, invalid && styles.unavailable]}>
           <Text style={styles.optionTitle}>{selected === kernel ? "●" : "○"} {ASSISTANT_KERNEL_LABELS[kernel]}</Text>
-          <Text style={styles.hint}>{invalid || (kernel === "agy" ? "Gemini 兼容 API；需符合 AGY 的原生协议和接入规则" : kernel === "codex" ? "OpenAI Responses API；作品写入继续使用应用工具" : "兼容原有模型配置，不是真正的 CLI")}</Text>
+          <Text style={styles.hint}>{invalid || (kernel === "agy" ? "Gemini 兼容 API；需符合 AGY 的原生协议和接入规则" : kernel === "codex" ? "OpenAI Responses API；作品写入继续使用应用工具" : "原版创作助手，默认使用；兼容原有模型配置，无需下载 CLI")}</Text>
         </Pressable>;
       })}
-      <Text style={styles.hint}>这里只保存内核偏好。真正运行前还会检查 APK 中的内核是否可用，不会静默换内核或转换接口协议。</Text>
+      <Text style={styles.hint}>这里只保存内核偏好。真正运行前还会检查已安装的内核是否可用，不会静默换内核或转换接口协议。</Text>
       {error ? <ErrorNotice message={error} /> : null}
       <Button label="保存内核选择" onPress={() => void save()} disabled={loading || Boolean(compatibility(selected))} loading={saving} />
       <Button label="取消" onPress={onClose} />
@@ -84,7 +132,8 @@ const styles = themedStyles(() => StyleSheet.create({
   title: { color: colors.text, fontSize: 18, fontWeight: "700" },
   hint: { color: colors.textMuted, fontSize: 12, lineHeight: 18 },
   optionTitle: { color: colors.text, fontSize: 14, fontWeight: "600" },
-  statusRow: { gap: spacing.xs },
+  statusRow: { gap: spacing.xs, paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border },
+  actions: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },
   sheet: { position: "absolute", bottom: 0, left: 0, right: 0, padding: spacing.lg, paddingBottom: 30, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, backgroundColor: colors.surface, gap: spacing.sm },
   option: { padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, gap: spacing.xs },
   selected: { borderColor: colors.primary },

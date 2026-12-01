@@ -1,0 +1,6 @@
+{
+  "version": "0.172.0-openficm-android",
+  "url": "https://github.com/tioners/OpenFicM/releases/download/v0.18.0-cli-beta.2/OpenFicM-Codex-0.172.0-Android-arm64.tar.gz",
+  "sha512": "752e9726bd5dd74d49a3a5d0de2c40d3e546862999b5d600debb815f3e5c3ec7ec61713c535a8d2519789beefc81652f1dedf92e4abf792cc08701c0ac598e6c",
+  "binarySha512": "6e459642ca0cebfcf9f8395b1e090c559ca5da53f8e5f8e05f00b5aa170c0b48df72d8f396e0a06b1e44ef70278992179975cf5b8bb54c4e13563956ae35028d"
+}
