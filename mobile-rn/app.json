@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "OpenFicM Beta",
-    "slug": "openficm",
-    "version": "0.17.1-beta.1",
+    "name": "OpenFicM CLI 实验版",
+    "slug": "openficm-cli",
+    "version": "0.18.0-cli-beta.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -10,8 +10,8 @@
       "supportsTablet": true
     },
     "android": {
-      "package": "com.openfic.mobile.beta",
-      "versionCode": 1,
+      "package": "com.openfic.mobile.beta.cli",
+      "versionCode": 2,
       "softwareKeyboardLayoutMode": "resize",
       "blockedPermissions": [
         "android.permission.READ_EXTERNAL_STORAGE",

@@ -76,7 +76,8 @@ export function buildResponsesRequestBody(input: ResponsesRequestInput): Record<
   const body: Record<string, unknown> = {
     model: input.modelId,
     input: responsesInputItems(input.messages),
-    temperature: input.temperature,
+    // AnyRouter 的 GPT 6.1 Sol Responses 渠道明确拒绝 temperature；不影响其他模型的温度设置。
+    ...(input.modelId.trim().toLowerCase() === "gpt-6.1-sol" ? {} : { temperature: input.temperature }),
     max_output_tokens: input.maxOutputTokens,
   };
   if (input.instructions.trim()) body.instructions = input.instructions;

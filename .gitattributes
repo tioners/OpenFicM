@@ -1,1 +1,3 @@
 backend/app/core/resources/tiktoken/*.tiktoken -text
+# Unified patches require a leading space for empty context lines.
+mobile-rn/android/harness/*.patch text eol=lf whitespace=-blank-at-eol

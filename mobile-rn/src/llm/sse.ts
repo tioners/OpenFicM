@@ -315,6 +315,27 @@ export interface StreamReadResult {
 
 const RETRYABLE_STREAM_ERROR_PATTERN = /(rate.?limit|too many requests|overloaded|unavailable|429|限流|繁忙|过载)/i;
 const MAX_RAW_FALLBACK_CHARACTERS = 2_000_000;
+/** 模型层的完成事件与 HTTP 连接关闭不是一回事：中转站可能在完成后仍保持 SSE 连接。 */
+function isTerminalStreamEvent(event: SseEvent, protocol: StreamProtocol): boolean {
+  if ((protocol === "openai-chat" || protocol === "openai-responses") && event.data.trim() === "[DONE]") {
+    return true;
+  }
+  const data = parseData(event.data);
+  if (!data) return false;
+  const type = typeof data.type === "string" ? data.type : event.event;
+  if (type === "error" || data.error) return true;
+  if (protocol === "openai-responses") {
+    return type === "response.completed" || type === "response.failed" || type === "response.incomplete";
+  }
+  if (protocol === "anthropic") return type === "message_stop";
+  if (protocol === "gemini") {
+    const candidates = Array.isArray(data.candidates) ? data.candidates : [];
+    return candidates.length > 0 && candidates.every((candidate) => isRecord(candidate)
+      && typeof candidate.finishReason === "string" && Boolean(candidate.finishReason));
+  }
+  // Chat 的 finish_reason 后面仍可能有 usage 等尾块，必须等 [DONE]，不能提前截断。
+  return false;
+}
 
 /** 响应体内容本身不合法（空、非 JSON）；与传输中断区分开，后者由调用方按网络错误处理。 */
 export class StreamFormatError extends Error {}
@@ -331,14 +352,18 @@ export async function readSseStream(
   const accumulator = createStreamAccumulator(protocol);
   let events = 0;
   let raw = "";
+  let terminal = false;
   const parser = createSseParser((event) => {
+    if (terminal) return;
     events += 1;
+    // 先拼入最后一帧的正文、工具参数或错误详情，再结束读取。
     accumulator.push(event);
+    terminal = isTerminalStreamEvent(event, protocol);
   });
   const decoder = new TextDecoder();
   const reader = body.getReader();
   try {
-    for (;;) {
+    while (!terminal) {
       const { done, value } = await reader.read();
       if (done) break;
       onChunk?.();
@@ -353,6 +378,14 @@ export async function readSseStream(
     }
     parser.flush();
   } finally {
+    if (terminal) {
+      // 不再等待服务器 EOF，并释放连接。取消可能失败或一直不 resolve；不能因此丢掉已完成的回复。
+      try {
+        void reader.cancel().catch(() => undefined);
+      } catch {
+        // 原生流取消异常也不覆盖模型已返回的结果。
+      }
+    }
     try {
       reader.releaseLock();
     } catch {

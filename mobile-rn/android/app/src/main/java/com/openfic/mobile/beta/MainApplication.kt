@@ -23,6 +23,8 @@ class MainApplication : Application(), ReactApplication {
         PackageList(this).packages.apply {
           // Packages that cannot be autolinked yet can be added manually here, for example:
           // add(MyReactNativePackage())
+          add(OpenFicMPackage())
+          add(HarnessPackage())
         }
     )
   }
@@ -34,9 +36,34 @@ class MainApplication : Application(), ReactApplication {
     } catch (e: IllegalArgumentException) {
       ReleaseLevel.STABLE
     }
+    // 必须在 loadReactNative 之前恢复代理，否则首批请求会先直连出去再被改道。
+    restoreSavedProxy()
     loadReactNative(this)
     ApplicationLifecycleDispatcher.onApplicationCreate(this)
   }
+
+  /**
+   * 读取上次保存的代理配置并注入 OkHttp。
+   * 这里绕开了 JS 模块，因为 Application.onCreate 阶段 JS 还没起来。
+   */
+  private fun restoreSavedProxy() {
+    val saved = ProxyConfigStore.load(this)
+    val protocol = saved.protocol.trim().lowercase()
+    if (protocol.isEmpty() || saved.port <= 0) return
+
+    val type = when (protocol) {
+      "socks", "socks5" -> java.net.Proxy.Type.SOCKS
+      "http", "https" -> java.net.Proxy.Type.HTTP
+      else -> return
+    }
+    ProxyClientFactory.proxy = java.net.Proxy(
+      type,
+      java.net.InetSocketAddress.createUnresolved(saved.host, saved.port),
+    )
+    com.facebook.react.modules.network.OkHttpClientProvider
+      .setOkHttpClientFactory(ProxyClientFactory)
+  }
+
 
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)

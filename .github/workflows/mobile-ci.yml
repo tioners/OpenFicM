@@ -2,7 +2,7 @@ name: Mobile CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, cli-harness-beta]
     paths:
       - "mobile-rn/**"
       - ".github/workflows/mobile-ci.yml"
@@ -34,3 +34,4 @@ jobs:
           cache-dependency-path: mobile-rn/package-lock.json
       - run: npm ci
       - run: npm run type-check
+      - run: npm run test:harness

@@ -1,3 +1,4 @@
+import { CliExperimentalNotice } from "@/components/cli-experimental-notice";
 import type { BottomTabNavigationProp } from "@react-navigation/bottom-tabs";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
@@ -826,6 +827,7 @@ export function AssistantScreen() {
           </>
         )}
       />
+      <CliExperimentalNotice />
       <View style={styles.contextBar}>
         <Pressable accessibilityRole="button" accessibilityLabel="切换对话" disabled={sending} onPress={() => setSessionPickerVisible(true)} style={styles.chip}>
           <Ionicons name="chatbubble-ellipses-outline" size={16} color={colors.textMuted} />

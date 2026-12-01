@@ -1,3 +1,6 @@
+import { getModelAssistantKernel } from "@/settings/assistant-kernels";
+import { assertKernelCompatibility } from "./harness/kernel-policy";
+import { HarnessRunError, runCliAgent } from "./harness/runtime";
 import { callModel } from "@/llm/client";
 import type { AgentMessage, AgentToolCall, AgentToolDefinition } from "@/llm/types";
 import { createId } from "@/lib/id";
@@ -902,6 +905,12 @@ export async function runAgent(input: {
   signal?: AbortSignal;
 }): Promise<AgentRunResult> {
   throwIfAborted(input.signal);
+  const kernel = await getModelAssistantKernel(input.selection.model.id);
+  assertKernelCompatibility(kernel, { providerType: input.selection.provider.type, apiMode: input.selection.provider.apiMode, baseUrl: input.selection.provider.baseUrl, modelId: input.selection.model.modelId });
+  if (kernel !== "native") {
+    try { return await runCliAgent({ ...input, kernel }); }
+    catch (error) { if (error instanceof HarnessRunError) throw new AgentRunError(error.message, error.trace); throw error; }
+  }
   const consistencyKey = `agent.pendingConsistency.${input.project.id}`;
   const [rules, skills, agents, permissions, activeAgentId, historyLimitValue, limitModeValue, tokenLimitValue, overflowValue, compressValue, pruneValue, pendingConsistency, styleSelection, availableStyleProfiles, notes, searchProviders, webFetchValue, skillManagementValue, attachments, plan] = await Promise.all([
     getAgentRules(),

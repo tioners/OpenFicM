@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
+const root = fileURLToPath(new URL('../src/', import.meta.url));
+const encode = text => 'data:text/javascript;base64,' + Buffer.from(text).toString('base64');
+const stub = {
+  '@/agent/tools': `export const agentTools = [{name:'read_chapter',description:'read',parameters:{}},{name:'edit_chapter',description:'edit',parameters:{}},{name:'activate_skill',description:'skill',parameters:{}}]; export async function executeAgentTool(projectId,name,args){const f=globalThis.__fixture;f.executions.push({projectId,name,args});return {ok:true};}`,
+  '@/data/repositories': `export async function getSetting(key){return globalThis.__fixture.settings.get(key)??null} export async function setSetting(key,value){globalThis.__fixture.settings.set(key,value)}`,
+  '@/data/workspace-repositories': `export async function listAttachments(){return []} export async function listSearchProviders(){return []}`,
+  '@/lib/id': `let id=0;export function createId(){return 'test-id-'+(++id)}`,
+  '@/llm/client': `export async function getConnectionRetrySettings(){return {requestTimeoutMs:1000}}`,
+  '@/settings/config': `export async function getAgentDefinitions(){return [{id:'writer',name:'writer',kind:'primary',enabled:true,toolNames:[],skillIds:[],systemPrompt:'write novels'}]} export async function getAgentRules(){return []} export async function getAgentSkills(){return [{id:'oh-story',name:'oh-story',description:'creative writing',instructions:'read and write with book tools',enabled:true}]} export async function getToolPermissions(){return {read_chapter:'allow',edit_chapter:'ask',ask_user:'allow',activate_skill:'allow'}}`,
+};
+const nativePath=path.join(root,'agent/harness/native-bridge.ts');
+const nativeMock=`export async function getHarnessStatuses(){return globalThis.__fixture.statuses} export function subscribeHarness(id,listener){const f=globalThis.__fixture;f.listener=listener;return ()=>{f.listener=null}} export async function startHarness(options){const f=globalThis.__fixture;f.start=options;if(options.kernel==='agy')f.emit({type:'stdout',data:JSON.stringify({event:'init',conversation_id:'agy-conversation',init:{}})+'\\n'});return {runId:options.runId,cwd:'/private/book'}} export async function writeHarness(id,text){return globalThis.__fixture.write(text)} export async function returnHarnessTool(id,callId,text,isError){const f=globalThis.__fixture;f.toolResults.push({callId,text,isError});if(f.finishAfterTool)f.finish()} export async function stopHarness(id){globalThis.__fixture.stops.push(id)}`;
+const cache = new Map();
+function loadUrl(file){
+ const absolute=path.resolve(file);if(absolute===nativePath)return encode(nativeMock);if(cache.has(absolute))return cache.get(absolute);
+ let js=ts.transpileModule(fs.readFileSync(absolute,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
+ js=js.replace(/from\s+(["'])([^"']+)\1/g,(_,q,spec)=>{
+  if(stub[spec])return `from ${q}${encode(stub[spec])}${q}`;
+  const location=spec.startsWith('@/')?path.join(root,spec.slice(2)+'.ts'):path.resolve(path.dirname(absolute),spec+'.ts');
+  return `from ${q}${loadUrl(location)}${q}`;
+ });
+ const url=encode(js);cache.set(absolute,url);return url;
+}
+const {runCliAgent,HarnessRunError}=await import(loadUrl(path.join(root,'agent/harness/runtime.ts')));
+const {CodexRpcPeer,createJsonLineDecoder,codexFinalText}=await import(loadUrl(path.join(root,'agent/harness/protocol-client.ts')));
+function fixture(kernel='agy'){
+ const f={kernel,statuses:{agy:{available:true,installed:true},codex:{available:true,installed:true}},settings:new Map(),executions:[],toolResults:[],stops:[],writes:[],start:null,listener:null,finishAfterTool:false};
+ f.emit=e=>f.listener?.({runId:f.start?.runId,...e});
+ f.stdout=o=>f.emit({type:'stdout',data:JSON.stringify(o)+'\n'});
+ f.finish=()=>kernel==='agy'?f.stdout({event:'result',result:{conversation_id:'agy-conversation',status:'SUCCESS',response:'创作完成'}}):f.stdout({method:'turn/completed',params:{threadId:'thread-1',turn:{id:'turn-1',status:'completed',items:[{type:'agentMessage',id:'a1',phase:'final_answer',text:'创作完成'}]}}});
+ f.write=async line=>{
+  const frame=JSON.parse(line);f.writes.push(frame);
+  if(kernel==='agy'){if(f.onPrompt)await f.onPrompt(frame);else f.finish();return;}
+  if(!frame.method)return;
+  if(frame.method==='initialize')f.stdout({id:frame.id,result:{userAgent:'Codex-test'}});
+  if(frame.method==='thread/start'||frame.method==='thread/resume')f.stdout({id:frame.id,result:{thread:{id:'thread-1'}}});
+  if(frame.method==='turn/start'){
+   if(f.onTurn)await f.onTurn(frame);else f.finish();
+   // 故意让 turn/completed 先于 turn/start ACK，覆盖真实 pipe 竞态。
+   f.stdout({id:frame.id,result:{turn:{id:'turn-1',status:'inProgress',items:[]}}});
+  }
+ };
+ globalThis.__fixture=f;return f;
+}
+function input(kernel='agy',extras={}){
+ return {kernel,project:{id:'book-1',title:'Book',description:''},sessionId:'chat-1',selection:{provider:{id:'p1',name:'AnyRouter',type:kernel==='agy'?'google-genai':'openai-compatible',apiMode:'responses',baseUrl:kernel==='agy'?'https://anyrouter.top':'https://anyrouter.top/v1'},model:{id:'model-1',modelId:kernel==='agy'?'gemini-4-neon':'gpt-6.1-sol'},apiKey:'FAKE_TEST_KEY_NOT_A_CREDENTIAL'},history:[{id:'u1',role:'user',content:'写小说'}],...extras};
+}
+test('AGY completes on result without process EOF and retains real conversation',async()=>{
+ const f=fixture();const traces=[];const result=await runCliAgent(input('agy',{onTrace:t=>traces.push(t)}));
+ assert.equal(result.content,'创作完成');assert.equal(result.trace.status,'completed');assert.equal(f.stops.length,1);assert.ok([...f.settings.values()].includes('agy-conversation'));assert.ok(f.start.files.some(x=>x.name.includes('oh-story')&&x.name.endsWith('SKILL.md')));assert.ok(!f.start.settingsContent.includes('FAKE_TEST_KEY'));assert.ok(traces.every(t=>t.primaryAgentName.includes('AGY')));
+});
+test('Codex initializes real app-server sequence and handles early completion',async()=>{
+ const f=fixture('codex');const result=await runCliAgent(input('codex'));
+ assert.equal(result.content,'创作完成');assert.deepEqual(f.writes.filter(x=>x.method).map(x=>x.method),['initialize','initialized','thread/start','turn/start']);assert.equal(f.stops.length,1);assert.ok([...f.settings.values()].includes('thread-1'));assert.equal(f.start.arguments[0],'app-server');
+});
+test('missing Android runtime fails before spawning and does not fall back',async()=>{
+ const f=fixture();f.statuses.agy.available=false;f.statuses.agy.reason='not installed';
+ await assert.rejects(runCliAgent(input()),e=>e instanceof HarnessRunError&&e.message.includes('不会静默切回'));
+ assert.equal(f.start,null);assert.equal(f.writes.length,0);assert.equal(f.executions.length,0);
+});
+test('AGY cannot consume GPT OpenAI profile by silently converting it',async()=>{
+ const f=fixture();await assert.rejects(runCliAgent({...input('codex'),kernel:'agy'}),/Gemini 兼容/);assert.equal(f.start,null);
+});
+test('MCP tool executions receive only the current book and session',async()=>{
+ const f=fixture();f.finishAfterTool=true;f.onPrompt=async()=>f.emit({type:'tool',callId:'call-1',name:'read_chapter',argumentsJson:'{"chapter_id":"c1"}'});
+ const result=await runCliAgent(input());assert.equal(result.content,'创作完成');assert.deepEqual(f.executions,[{projectId:'book-1',name:'read_chapter',args:{chapter_id:'c1'}}]);assert.equal(f.toolResults[0].isError,false);
+});
+test('denied write permission returns tool error and performs no write',async()=>{
+ const f=fixture();f.finishAfterTool=true;f.onPrompt=async()=>f.emit({type:'tool',callId:'call-1',name:'edit_chapter',argumentsJson:'{"chapter_id":"c1"}'});
+ await runCliAgent(input('agy',{approveTool:async()=>false}));assert.equal(f.executions.length,0);assert.equal(f.toolResults[0].isError,true);assert.match(f.toolResults[0].text,/未批准/);
+});
+test('unknown tool cannot escape the tool whitelist',async()=>{
+ const f=fixture();f.finishAfterTool=true;f.onPrompt=async()=>f.emit({type:'tool',callId:'call-1',name:'shell',argumentsJson:'{}'});
+ await runCliAgent(input());assert.equal(f.executions.length,0);assert.equal(f.toolResults[0].isError,true);
+});
+test('cancel while waiting for author approval prevents delayed writes',async()=>{
+ const f=fixture();const controller=new AbortController();let decide;let waiting;
+ const approved=new Promise(resolve=>{decide=resolve});const entered=new Promise(resolve=>{waiting=resolve});
+ f.onPrompt=async()=>f.emit({type:'tool',callId:'call-1',name:'edit_chapter',argumentsJson:'{}'});
+ const run=runCliAgent(input('agy',{signal:controller.signal,approveTool:async()=>{waiting();return approved}}));
+ await entered;controller.abort();await assert.rejects(run,/已取消/);decide(true);await new Promise(resolve=>setImmediate(resolve));assert.equal(f.executions.length,0);assert.equal(f.stops.length,1);
+});
+test('AGY WAITING does not hang or trigger unrestricted permissions',async()=>{
+ const f=fixture();f.onPrompt=async()=>f.stdout({event:'result',result:{status:'WAITING',response:''}});
+ await assert.rejects(runCliAgent(input()),/headless/);assert.ok(!f.start.arguments.includes('--dangerously-skip-permissions'));assert.equal(f.stops.length,1);
+});
+test('premature process exit retains a bounded diagnostic and fails the run',async()=>{
+ const f=fixture();f.onPrompt=async()=>{f.emit({type:'stderr',data:'API route rejected'});f.emit({type:'exit',code:1})};
+ await assert.rejects(runCliAgent(input()),/进程提前退出.*API route rejected/);assert.equal(f.stops.length,1);
+});
+test('same phone conversation is resumed instead of embedding old chat again',async()=>{
+ const f=fixture();await runCliAgent(input());f.writes=[];f.stops=[];
+ await runCliAgent(input('agy',{history:[{id:'u1',role:'user',content:'first'},{id:'a1',role:'assistant',content:'old answer'},{id:'u2',role:'user',content:'继续'}]}));
+ assert.ok(f.start.arguments.includes('--conversation'));assert.equal(f.writes[0].message.content,'继续');
+});
+test('Codex never auto-approves arbitrary shell execution',async()=>{
+ const f=fixture('codex');f.onTurn=async()=>{f.stdout({id:'server-approval',method:'item/commandExecution/requestApproval',params:{command:'arbitrary'}});await new Promise(resolve=>setImmediate(resolve));f.finish()};
+ await runCliAgent(input('codex'));assert.equal(f.writes.find(x=>x.id==='server-approval').result.decision,'decline');
+});
+test('Codex peer request timeout rejects without requiring EOF',async()=>{
+ const peer=new CodexRpcPeer(async()=>{},()=>{},async()=>({}),()=>{});await assert.rejects(peer.request('test',{},10),/超时/);peer.close();
+});
+test('Codex peer close rejects all pending requests',async()=>{
+ const peer=new CodexRpcPeer(async()=>{},()=>{},async()=>({}),()=>{});const request=peer.request('test',{});peer.close(new Error('cancelled'));await assert.rejects(request,/cancelled/);
+});
+test('fragmented NDJSON and size bounds are enforced without echoing payloads',()=>{
+ const events=[];const decoder=createJsonLineDecoder(x=>events.push(x));for(const ch of '{"text":"中文"}\r\n')decoder.feed(ch);assert.equal(events[0].text,'中文');assert.throws(()=>createJsonLineDecoder(()=>{},3).feed('1234'),/过大/);assert.throws(()=>createJsonLineDecoder(()=>{}).feed('PRIVATE_PAYLOAD\n'),e=>!e.message.includes('PRIVATE_PAYLOAD'));
+});
+test('Codex final body excludes reasoning and intermediate commentary',()=>{
+ const body=codexFinalText({items:[{type:'reasoning',text:'not visible'},{type:'agentMessage',phase:'commentary',text:'working'},{type:'agentMessage',phase:'final_answer',text:'小说正文'}]},new Map());assert.equal(body,'小说正文');
+});
+
+test('parallel MCP writes are serialized so author approvals do not overlap',async()=>{
+ const f=fixture();f.finishAfterTool=true;const final=f.finish;f.finish=()=>{if(f.toolResults.length===2)final()};
+ let active=0,maximum=0;f.onPrompt=async()=>{for(let i=1;i<=2;i++)f.emit({type:'tool',callId:'call-'+i,name:'edit_chapter',argumentsJson:'{}'})};
+ await runCliAgent(input('agy',{approveTool:async()=>{maximum=Math.max(maximum,++active);await new Promise(resolve=>setImmediate(resolve));active--;return false}}));
+ assert.equal(maximum,1);assert.equal(f.executions.length,0);assert.equal(f.toolResults.length,2);
+});
+test('failure trace and error text do not reproduce the configured API Key',async()=>{
+ const f=fixture();const key=input().selection.apiKey;f.onPrompt=async()=>{f.emit({type:'stderr',data:'credential '+key});f.emit({type:'exit',code:1})};
+ await assert.rejects(runCliAgent(input()),e=>!e.message.includes(key)&&!JSON.stringify(e.trace).includes(key));
+});
+
+
+test('CLI skill activation returns enabled Markdown without executing filesystem tools',async()=>{
+ const f=fixture();f.finishAfterTool=true;f.onPrompt=async()=>f.emit({type:'tool',callId:'skill-call',name:'activate_skill',argumentsJson:'{"skill_name":"oh-story"}'});
+ const result=await runCliAgent(input());assert.equal(result.trace.status,'completed');assert.equal(f.executions.length,0);assert.equal(f.toolResults[0].isError,false);assert.equal(JSON.parse(f.toolResults[0].text).instructions,'read and write with book tools');assert.ok(result.trace.events.some(e=>e.kind==='skill'));
+});
+test('unknown or disabled CLI skills cannot be activated through the MCP bridge',async()=>{
+ const f=fixture();f.finishAfterTool=true;f.onPrompt=async()=>f.emit({type:'tool',callId:'skill-call',name:'activate_skill',argumentsJson:'{"skill_name":"not-enabled"}'});
+ await runCliAgent(input());assert.equal(f.executions.length,0);assert.equal(f.toolResults[0].isError,true);assert.match(f.toolResults[0].text,/已启用列表/);
+});

@@ -1,3 +1,6 @@
+import { HarnessStatusPanel, ModelKernelPicker } from "@/components/harness-settings";
+import { ASSISTANT_KERNEL_LABELS, type AssistantKernel } from "@/agent/harness/kernel-policy";
+import { getModelAssistantKernel } from "@/settings/assistant-kernels";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -95,6 +98,8 @@ export function SettingsScreen() {
   const [editModelMaxTokens, setEditModelMaxTokens] = useState(String(DEFAULT_MAX_OUTPUT_TOKENS));
   const [savingModelEdit, setSavingModelEdit] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [kernelModel, setKernelModel] = useState<Model | null>(null);
+  const [kernelChoices, setKernelChoices] = useState<Record<string, AssistantKernel>>({});
   const [activeCategory, setActiveCategory] = useState<SettingsCategory | null>(null);
 
   const load = useCallback(async () => {
@@ -103,6 +108,8 @@ export function SettingsScreen() {
       const [nextProviders, nextModels, selected] = await Promise.all([listProviders(), listModels(), getSetting("activeModelId")]);
       setProviders(nextProviders);
       setModels(nextModels);
+      const choices = await Promise.all(nextModels.map(async model => [model.id, await getModelAssistantKernel(model.id)] as const));
+      setKernelChoices(Object.fromEntries(choices));
       const validSelected = selected && nextModels.some((model) => model.id === selected) ? selected : null;
       setActiveModelId(validSelected);
       setSelectedProviderId((current) => current && nextProviders.some((provider) => provider.id === current)
@@ -410,6 +417,8 @@ export function SettingsScreen() {
   return (
     <Screen scroll>
       <Header title="模型与供应商" onBack={() => setActiveCategory(null)} />
+      <HarnessStatusPanel />
+      <ModelKernelPicker model={kernelModel} provider={providers.find(provider => provider.id === kernelModel?.providerId) ?? null} onClose={() => setKernelModel(null)} onSaved={() => { void load(); refreshData(); }} />
       {error ? <View style={styles.errorWrap}><ErrorNotice message={error} onRetry={() => void load()} /></View> : null}
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>供应商</Text>
@@ -484,8 +493,12 @@ export function SettingsScreen() {
                 <Ionicons name={activeModelId === model.id ? "radio-button-on" : "radio-button-off"} size={20} color={activeModelId === model.id ? colors.primary : colors.textMuted} />
                 <View style={styles.modelText}>
                   <Text style={styles.modelName}>{model.name}</Text>
-                  <Text style={styles.modelId}>{model.modelId} · 温度 {model.temperature} · 输出上限 {model.maxTokens}</Text>
+                  <Text style={styles.modelId}>{model.modelId} · 温度 {model.temperature} · 输出上限 {model.maxTokens}
+                    {"\n"}内核：{ASSISTANT_KERNEL_LABELS[kernelChoices[model.id] ?? "native"]}</Text>
                 </View>
+              </Pressable>
+              <Pressable accessibilityLabel={`为 ${model.name} 选择助手内核`} onPress={() => setKernelModel(model)} style={styles.modelIconAction}>
+                <Ionicons name="terminal-outline" size={19} color={colors.primary} />
               </Pressable>
               <Pressable accessibilityLabel={`编辑 ${model.name}`} onPress={() => openModelEdit(model)} style={styles.modelIconAction}>
                 <Ionicons name="options-outline" size={19} color={colors.textMuted} />

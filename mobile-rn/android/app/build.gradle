@@ -2,6 +2,7 @@ apply plugin: "com.android.application"
 apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
 
+def hasHarnessRuntime = file("src/main/jniLibs/arm64-v8a/libopenficm_agy.so").isFile() || file("src/main/jniLibs/arm64-v8a/libopenficm_codex.so").isFile()
 def projectRoot = rootDir.getAbsoluteFile().getParentFile().getAbsolutePath()
 def releaseStoreFile = System.getenv("OPENFICM_RELEASE_STORE_FILE")
 def releaseStorePassword = System.getenv("OPENFICM_RELEASE_STORE_PASSWORD")
@@ -103,11 +104,12 @@ android {
 
     namespace 'com.openfic.mobile.beta'
    defaultConfig {
-       applicationId 'com.openfic.mobile.beta'
+       // Independent CLI experiment: all variants are isolated from the normal app.
+       applicationId 'com.openfic.mobile.beta.cli'
         minSdkVersion 28
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "0.17.1-beta.1"
+        versionCode 2
+        versionName "0.18.0-cli-beta.1"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
@@ -139,11 +141,20 @@ android {
             shrinkResources false
             matchingFallbacks = ["release"]
         }
+        harnessPreview {
+            initWith standalone
+            // Local preview also stays separate from a future signed CLI release.
+            // Never require uninstalling the normal app or its writing projects.
+            applicationIdSuffix ".harnesspreview"
+            matchingFallbacks = ["release"]
+        }
     }
     packagingOptions {
         jniLibs {
+            keepDebugSymbols += ["**/libopenficm_agy.so", "**/libopenficm_codex.so", "**/libopenficm_launcher.so"]
             def enableLegacyPackaging = findProperty('expo.useLegacyPackaging') ?: 'false'
-            useLegacyPackaging enableLegacyPackaging.toBoolean()
+            // CLI 作为 APK 安装时的 native library 提取，不能从可写 filesDir 执行。
+            useLegacyPackaging (hasHarnessRuntime || enableLegacyPackaging.toBoolean())
         }
     }
     androidResources {

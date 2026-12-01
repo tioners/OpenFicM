@@ -1,3 +1,4 @@
+import { assertKernelCompatibility } from "@/agent/harness/kernel-policy";
 import { fetch as streamingFetch } from "expo/fetch";
 
 import type { ModelSelection } from "@/types";
@@ -24,6 +25,16 @@ const RATE_LIMIT_MAX_DELAY_MS = 30_000;
 const RETRYABLE_STATUS_CODES = new Set([408, 429, 500, 502, 503, 504]);
 // 额度/余额类 429 与限流不同：等多久都不会恢复，重试只是浪费时间和请求数。
 const QUOTA_EXHAUSTED_PATTERN = /(quota|insufficient|billing|balance|credit|额度|余额|欠费|配额)/i;
+/**
+ * 中转站的"渠道不可用"错误：请求已通过鉴权，但上游渠道全部失败。
+ *
+ * new-api 在上游 CPU 过载或渠道故障时返回 400 + code=get_channel_failed，
+ * 消息形如"重试渠道均失败（共 3 次尝试）: system cpu overloaded (current: 93.3%)"。
+ * 这类错误是瞬时的：同一请求稍后重发通常能命中空闲渠道，因此按可重试处理，
+ * 而不是让用户等到超时才看到失败。
+ */
+const TRANSIENT_CHANNEL_PATTERN = /(get_channel_failed|channel\s*not\s*available|cpu\s*overload|重试渠道均失败|渠道.*失败|overloaded)/i;
+
 
 export interface ConnectionRetrySettings {
   requestTimeoutMs: number;
@@ -144,6 +155,18 @@ function errorDetail(data: Record<string, any>, text: string, statusText: string
   const raw = text.trim();
   if (raw && !/^\{?\s*"?error"?\s*:\s*"?\d{3}"?\s*\}?$/i.test(raw)) return raw.slice(0, 4_000);
   return primary || statusText || "供应商未返回错误详情";
+}
+
+/**
+ * 把中转站的内部错误翻译成用户能判断下一步的说法。
+ * get_channel_failed 是上游渠道的问题，不是用户的配置错误；原样抛出会让人去改
+ * Base URL 和 Key，反而越改越乱。
+ */
+function userFacingError(status: number, detail: string): string {
+  if (TRANSIENT_CHANNEL_PATTERN.test(detail)) {
+    return `供应商的上游渠道暂时不可用（${detail}）。这不是你的配置问题，稍后重试即可；如果持续出现，说明该中转站当前负载过高。`;
+  }
+  return `HTTP ${status}: ${detail}`;
 }
 
 function retryDelay(response: Response, attempt: number): number {
@@ -267,10 +290,17 @@ async function requestJson(
       const data = parseResponseText(text, response.ok);
       if (response.ok) return data;
       const detail = errorDetail(data, text, response.statusText);
-      const requestError = new Error(`HTTP ${response.status}: ${detail}`);
+      const requestError = new Error(userFacingError(response.status, detail));
       lastError = requestError;
       // 额度或余额用完也会以 429 返回，但等待不会恢复：直接报错，不占用重试次数。
       if (response.status === 429 && QUOTA_EXHAUSTED_PATTERN.test(detail)) throw requestError;
+      // 中转站渠道瞬时不可用：上游会在几百毫秒内失败，这里短间隔重发比干等有效得多。
+      // 必须放在状态码判断之前，因为 new-api 用 400 返回这类错误，而 400 不在可重试集合里。
+      if (TRANSIENT_CHANNEL_PATTERN.test(detail)) {
+        if (attempt + 1 >= settings.maxServerErrorAttempts) throw requestError;
+        await sleep(Math.min(2_000, 500 * 2 ** attempt), signal);
+        continue;
+      }
       // 限流按 Retry-After 或退避等待后重发；尝试次数可在"连接"设置里调整。
       const maxAttempts = response.status === 429 ? settings.maxRateLimitAttempts : settings.maxServerErrorAttempts;
       if (!RETRYABLE_STATUS_CODES.has(response.status) || attempt + 1 >= maxAttempts) throw requestError;
@@ -730,6 +760,8 @@ export async function callModel(
   tools: AgentToolDefinition[],
   options?: ModelCallOptions,
 ): Promise<ModelTurn> {
+  // AnyRouter Gemini 只能交给真实 AGY，不能通过旧 Agent/编辑器调用绕回普通 HTTP。
+  assertKernelCompatibility("native", { providerType: selection.provider.type, apiMode: selection.provider.apiMode, baseUrl: selection.provider.baseUrl, modelId: selection.model.modelId });
   const settings = await getConnectionRetrySettings();
   const resolved: ModelCallOptions = { ...options, stream: options?.stream ?? settings.streamResponses };
   if (selection.provider.type === "google-genai") return callGemini(selection, messages, tools, resolved);
