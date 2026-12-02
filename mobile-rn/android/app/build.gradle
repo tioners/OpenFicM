@@ -107,8 +107,8 @@ android {
        applicationId 'com.openfic.mobile.beta.cli'
         minSdkVersion 28
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 3
-        versionName "0.18.0-cli-beta.2"
+        versionCode 4
+        versionName "0.18.0-cli-beta.3"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }

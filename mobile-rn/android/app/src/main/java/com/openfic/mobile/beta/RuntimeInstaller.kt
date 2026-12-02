@@ -10,6 +10,7 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import com.android.apksig.ApkSigner
+import com.android.apksig.ApkVerifier
 import com.facebook.react.bridge.ReactApplicationContext
 import okhttp3.Call
 import okhttp3.OkHttpClient
@@ -47,13 +48,15 @@ internal class RuntimeInstaller(private val context: ReactApplicationContext, pr
     private fun checkCancelled() { if (cancelled.get()) throw IOException("已取消内核获取") }
     fun cancel() { cancelled.set(true); activeCall?.cancel() }
     fun isBusy() = busy.get()
-    fun hasPendingInstall(): Boolean = listOf("codex", "agy").any { kernel ->
+    fun hasPendingInstall(): Boolean = listOf("codex", "agy").any { pendingFor(it) }
+    fun hasPendingOtherThan(kernel: String): Boolean = listOf("codex", "agy").any { it != kernel && pendingFor(it) }
+    fun pendingFor(kernel: String): Boolean {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("$kernel.pending", false)) false
+        return if (!prefs.getBoolean("$kernel.pending", false)) false
         else {
             val session = prefs.getInt("$kernel.session", -1)
             if (session >= 0 && context.packageManager.packageInstaller.getSessionInfo(session) == null) {
-                prefs.edit().putBoolean("$kernel.pending", false).apply(); false
+                prefs.edit().putBoolean("$kernel.pending", false).apply(); RuntimeInstallFlow.clear(kernel); false
             } else true
         }
     }
@@ -103,6 +106,89 @@ internal class RuntimeInstaller(private val context: ReactApplicationContext, pr
         return binary
     }
     fun lastMessage(kernel: String): String = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("$kernel.message", "") ?: ""
+    fun lastDetails(kernel: String): String = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("$kernel.details", "") ?: ""
+    private fun readyDirectory(kernel: String): File {
+        requireKernel(kernel)
+        val base = File(context.cacheDir, "harness-ready").canonicalFile
+        val directory = File(base, kernel).canonicalFile
+        require(directory.parentFile == base); require(directory.isDirectory || directory.mkdirs()) { "无法创建组件缓存目录" }
+        return directory
+    }
+    private fun readyMetadata(kernel: String): JSONObject? {
+        val directory = readyDirectory(kernel); val meta = File(directory, "component.json"); val apk = File(directory, "component.apk")
+        if (!meta.isFile || meta.length() > 16384 || !apk.isFile) return null
+        return try { JSONObject(meta.readText()).takeIf { it.getString("kernel") == kernel && apk.length() == it.getLong("apkBytes") && Regex("[a-f0-9]{128}").matches(it.getString("apkSha512")) } } catch (_: Exception) { null }
+    }
+    fun preparedVersion(kernel: String): String? = readyMetadata(kernel)?.optString("version")
+    private fun verifyApk(file: File) {
+        val result = ApkVerifier.Builder(file).setMinCheckedPlatformVersion(28).setMaxCheckedPlatformVersion(Build.VERSION.SDK_INT).build().verify()
+        require(result.isVerified) { "组件 APK 签名自检失败：${result.errors.joinToString().take(500)}" }
+        val certificates = result.signerCertificates
+        require(certificates.size == 1 && hash(MessageDigest.getInstance("SHA-256").digest(certificates[0].encoded)) == certificateHash()) { "组件 APK 不是由本机密钥签名" }
+    }
+    private fun remember(kernel: String, apk: File, version: String): File {
+        verifyApk(apk); checkCancelled()
+        val directory = readyDirectory(kernel); val temporary = File(directory, "component.apk.new"); val destination = File(directory, "component.apk")
+        apk.inputStream().buffered().use { input -> temporary.outputStream().buffered().use { copy(input, it) } }
+        checkCancelled(); require(temporary.renameTo(destination)) { "无法保存组件安装包" }
+        File(directory, "component.json").writeText(JSONObject().put("kernel", kernel).put("version", version).put("apkBytes", destination.length()).put("apkSha512", digest(destination)).toString())
+        return destination
+    }
+    private fun validatedReady(kernel: String): Pair<File, String> {
+        val metadata = readyMetadata(kernel) ?: throw IOException("没有已准备的安装包，请先获取一次内核；旧版本不会保留失败包")
+        val apk = File(readyDirectory(kernel), "component.apk")
+        require(digest(apk) == metadata.getString("apkSha512")) { "缓存组件校验失败，请重新获取" }
+        verifyApk(apk); return apk to metadata.getString("version")
+    }
+    fun cancelPendingSession(kernel: String) {
+        requireKernel(kernel)
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE); val id = prefs.getInt("$kernel.session", -1)
+        prefs.edit().putBoolean("$kernel.pending", false).putInt("$kernel.session", -1).apply(); RuntimeInstallFlow.clear(kernel)
+        if (id >= 0 && context.packageManager.packageInstaller.getSessionInfo(id) != null) context.packageManager.packageInstaller.abandonSession(id)
+    }
+    private fun submit(kernel: String, signed: File, version: String): JSONObject {
+        val installer = context.packageManager.packageInstaller; var sessionId = -1; var committed = false
+        try {
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+            params.setAppPackageName(packageName(kernel)); params.setAppLabel("OpenFicM ${if (kernel == "codex") "Codex" else "AGY"} 内核")
+            params.setSize(signed.length()); params.setInstallReason(PackageManager.INSTALL_REASON_USER)
+            if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+            checkCancelled(); sessionId = installer.createSession(params)
+            val callback = Intent(context, RuntimeInstallReceiver::class.java).setAction("${context.packageName}.RUNTIME_INSTALL").setPackage(context.packageName).putExtra("kernel", kernel)
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+            val pending = PendingIntent.getBroadcast(context, sessionId, callback, flags)
+            installer.openSession(sessionId).use { session ->
+                signed.inputStream().buffered().use { input -> session.openWrite("base.apk", 0, signed.length()).use { output -> copy(input, output); session.fsync(output) } }
+                checkCancelled()
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("$kernel.pending", true).putInt("$kernel.session", sessionId).putString("$kernel.message", "已准备 $version，正在请求系统安装确认").putString("$kernel.details", "").apply()
+                session.commit(pending.intentSender); committed = true
+            }
+            emit(kernel, "pendingUserAction", -1, "已准备 $version；等待出现“确认安装（前台）”按钮")
+            return JSONObject().put("kernel", kernel).put("version", version).put("pendingUserAction", true)
+        } finally {
+            if (!committed && sessionId >= 0) {
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("$kernel.pending", false).putInt("$kernel.session", -1).apply()
+                try { installer.abandonSession(sessionId) } catch (_: Exception) { }
+            }
+        }
+    }
+    fun retryInstall(kernel: String): JSONObject {
+        requireKernel(kernel)
+        if (!context.packageManager.canRequestPackageInstalls()) throw IOException("请先允许安装内核组件")
+        if (!busy.compareAndSet(false, true)) throw IOException("正在获取其他内核")
+        cancelled.set(false)
+        try { val (apk, version) = validatedReady(kernel); cancelPendingSession(kernel); return submit(kernel, apk, version) }
+        finally { busy.set(false) }
+    }
+    fun fileInstallIntent(kernel: String): Intent {
+        requireKernel(kernel); cancelled.set(false)
+        if (!context.packageManager.canRequestPackageInstalls()) throw IOException("请先允许安装内核组件")
+        val (apk, _) = validatedReady(kernel); cancelPendingSession(kernel)
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.harness.runtimefiles", apk)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("$kernel.message", "已打开系统文件安装；完成后返回并重新探测").apply()
+        return Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).apply { clipData = android.content.ClipData.newRawUri("CLI runtime APK", uri) }
+    }
     private fun allowed(url: String, kernel: String, manifest: Boolean): Boolean {
         val uri = try { Uri.parse(url) } catch (_: Exception) { return false }
         if (uri.scheme != "https" || uri.userInfo != null || uri.fragment != null || (uri.port != -1 && uri.port != 443)) return false
@@ -234,8 +320,7 @@ internal class RuntimeInstaller(private val context: ReactApplicationContext, pr
         require(Build.SUPPORTED_ABIS.contains("arm64-v8a")) { "当前 CLI 运行包仅支持 ARM64 手机" }
         if (!context.packageManager.canRequestPackageInstalls()) throw IOException("请先允许 OpenFicM 安装内核组件，再返回点击获取")
         if (!busy.compareAndSet(false, true)) throw IOException("正在获取其他内核")
-        cancelled.set(false); var workspace: File? = null; var sessionId = -1; var committed = false
-        val installer = context.packageManager.packageInstaller
+        cancelled.set(false); var workspace: File? = null
         try {
             val dir = stage(); workspace = dir
             emit(kernel, "checking", -1, "获取可信来源的发布清单")
@@ -246,24 +331,10 @@ internal class RuntimeInstaller(private val context: ReactApplicationContext, pr
             extract(archive, binary, kernel); verifyElf(binary); val binaryHash = digest(binary)
             require(item.binarySha512 == null || item.binarySha512 == binaryHash) { "Codex 内核 SHA-512 不匹配" }
             val signed = assemble(dir, binary, item, binaryHash)
-            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL); params.setAppPackageName(packageName(kernel)); params.setSize(signed.length())
-            if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
-            checkCancelled(); sessionId = installer.createSession(params)
-            installer.openSession(sessionId).use { session -> signed.inputStream().buffered().use { input -> session.openWrite("base.apk", 0, signed.length()).use { output -> copy(input, output); session.fsync(output) } } }
-            checkCancelled()
-            val callback = Intent(context, RuntimeInstallReceiver::class.java).setAction("${context.packageName}.RUNTIME_INSTALL").setPackage(context.packageName).putExtra("kernel", kernel)
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
-            val pending = PendingIntent.getBroadcast(context, sessionId, callback, flags)
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("$kernel.pending", true).putInt("$kernel.session", sessionId).putString("$kernel.message", "已准备 ${item.version}，等待系统安装确认").apply()
-            installer.openSession(sessionId).use { it.commit(pending.intentSender) }; committed = true
-            emit(kernel, "pendingUserAction", -1, "请在系统页面确认安装 ${item.version}")
-            return JSONObject().put("kernel", kernel).put("version", item.version).put("pendingUserAction", true)
-        } finally {
-            activeCall = null
-            if (!committed && sessionId >= 0) try { installer.abandonSession(sessionId) } catch (_: Exception) { }
-            if (!committed) context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("$kernel.pending", false).apply()
-            workspace?.deleteRecursively(); busy.set(false)
-        }
+            emit(kernel, "verifyingApk", -1, "自检本机 APK 签名并保留安装包，失败可免下载重试")
+            val ready = remember(kernel, signed, item.version)
+            return submit(kernel, ready, item.version)
+        } finally { activeCall = null; workspace?.deleteRecursively(); busy.set(false) }
     }
     fun openPermission() { context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     fun uninstall(kernel: String) { context.startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:${packageName(kernel)}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }

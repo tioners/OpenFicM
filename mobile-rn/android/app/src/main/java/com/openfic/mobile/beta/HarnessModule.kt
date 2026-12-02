@@ -6,6 +6,7 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.ReadableMap
+import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import org.json.JSONArray
 import org.json.JSONObject
@@ -25,13 +26,16 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
   private val lock = Any()
   private var starting = false
   private var maintaining = false
-  private val runtimeInstaller = RuntimeInstaller(context) { kernel, stage, percent, message ->
-    if (context.hasActiveReactInstance()) {
-      val event = Arguments.createMap()
-      event.putString("kernel", kernel); event.putString("stage", stage)
-      event.putInt("percent", percent); event.putString("message", message)
-      context.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java).emit("OpenFicMHarnessRuntimeEvent", event)
-    }
+  private fun emitRuntime(kernel: String, stage: String, percent: Int, message: String) {
+    if (!context.hasActiveReactInstance()) return
+    val event = Arguments.createMap()
+    event.putString("kernel", kernel); event.putString("stage", stage)
+    event.putInt("percent", percent); event.putString("message", message)
+    context.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java).emit("OpenFicMHarnessRuntimeEvent", event)
+  }
+  private val runtimeInstaller = RuntimeInstaller(context, ::emitRuntime)
+  init {
+    RuntimeInstallFlow.changed = { kernel -> emitRuntime(kernel, "installResult", -1, runtimeInstaller.lastMessage(kernel)) }
   }
   private class SetupError(message: String) : IllegalArgumentException(message)
   private val root get() = File(context.filesDir, "harness").canonicalFile
@@ -83,7 +87,10 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
         row.putBoolean("installed", false); row.putBoolean("available", false)
         row.putString("lastInstallMessage", runtimeInstaller.lastMessage(kernel))
         row.putBoolean("installPending", runtimeInstaller.hasPendingInstall())
+        row.putBoolean("confirmationReady", RuntimeInstallFlow.hasConfirmation(kernel) && runtimeInstaller.pendingFor(kernel))
+        row.putString("installDetails", runtimeInstaller.lastDetails(kernel))
         try {
+          runtimeInstaller.preparedVersion(kernel)?.let { row.putString("preparedVersion", it) }
           if (runtimeInstaller.hasComponent(kernel)) {
             row.putBoolean("installed", true); row.putString("source", "downloaded")
           }
@@ -128,9 +135,10 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
     }
   }
 
-  private fun maintainRuntime(promise: Promise, action: () -> JSONObject) {
+  private fun maintainRuntime(promise: Promise, allowPendingKernel: String? = null, action: () -> JSONObject) {
     synchronized(lock) {
-      if (starting || sessions.isNotEmpty() || maintaining || runtimeInstaller.hasPendingInstall()) {
+      val pending = if (allowPendingKernel == null) runtimeInstaller.hasPendingInstall() else runtimeInstaller.hasPendingOtherThan(allowPendingKernel)
+      if (starting || sessions.isNotEmpty() || maintaining || pending) {
         promise.reject("RUNTIME_BUSY", "请先停止 CLI 创作任务并完成系统安装确认，再管理内核"); return
       }
       maintaining = true
@@ -151,6 +159,48 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
   }
   @ReactMethod fun checkRuntimeUpdate(kernel: String, promise: Promise) = maintainRuntime(promise) { runtimeInstaller.checkUpdate(kernel) }
   @ReactMethod fun installRuntime(kernel: String, promise: Promise) = maintainRuntime(promise) { runtimeInstaller.install(kernel) }
+  @ReactMethod fun retryRuntimeInstall(kernel: String, promise: Promise) = maintainRuntime(promise, kernel) { runtimeInstaller.retryInstall(kernel) }
+  @ReactMethod fun cancelPendingRuntimeInstall(kernel: String, promise: Promise) = maintainRuntime(promise, kernel) {
+    runtimeInstaller.cancelPendingSession(kernel); JSONObject().put("kernel", kernel)
+  }
+  @ReactMethod fun confirmRuntimeInstall(kernel: String, promise: Promise) {
+    synchronized(lock) {
+      if (starting || sessions.isNotEmpty() || maintaining) { promise.reject("RUNTIME_BUSY", "请先停止 CLI 任务或等待获取完成"); return }
+      maintaining = true
+    }
+    UiThreadUtil.runOnUiThread {
+      try {
+        require(kernel == "codex" || kernel == "agy")
+        val activity = context.currentActivity ?: throw SetupError("请返回 OpenFicM 前台页面后确认安装")
+        require(!activity.isFinishing && !activity.isDestroyed) { "前台页面已关闭，请返回后重试" }
+        val confirmation = RuntimeInstallFlow.confirmation(kernel) ?: throw SetupError("没有待确认的系统页面，请点“重试安装（免下载）”")
+        activity.startActivity(confirmation); promise.resolve(null)
+      } catch (e: Exception) { promise.reject("RUNTIME_CONFIRM", e.message ?: "无法从前台打开安装确认") }
+      finally { synchronized(lock) { maintaining = false } }
+    }
+  }
+  @ReactMethod fun openPreparedRuntimeInstaller(kernel: String, promise: Promise) {
+    synchronized(lock) {
+      if (starting || sessions.isNotEmpty() || maintaining || runtimeInstaller.hasPendingOtherThan(kernel)) {
+        promise.reject("RUNTIME_BUSY", "请先停止 CLI 任务或完成另一内核的安装"); return
+      }
+      maintaining = true
+    }
+    io.execute {
+      try {
+        val intent = runtimeInstaller.fileInstallIntent(kernel)
+        UiThreadUtil.runOnUiThread {
+          try {
+            val activity = context.currentActivity ?: throw SetupError("请返回 OpenFicM 前台页面后安装")
+            require(!activity.isFinishing && !activity.isDestroyed)
+            activity.startActivity(intent); promise.resolve(null)
+          } catch (e: Exception) { promise.reject("RUNTIME_FILE_INSTALL", e.message ?: "无法打开系统文件安装器") }
+          finally { synchronized(lock) { maintaining = false } }
+        }
+      } catch (e: Exception) { synchronized(lock) { maintaining = false }; promise.reject("RUNTIME_FILE_INSTALL", e.message ?: "缓存安装包不可用，请重新获取") }
+      catch (_: LinkageError) { synchronized(lock) { maintaining = false }; promise.reject("RUNTIME_FILE_INSTALL", "无法自检组件 APK，请反馈系统版本") }
+    }
+  }
   @ReactMethod fun cancelRuntimeInstall(promise: Promise) { runtimeInstaller.cancel(); promise.resolve(null) }
   @ReactMethod fun openRuntimeInstallPermission(promise: Promise) {
     try { runtimeInstaller.openPermission(); promise.resolve(null) }
@@ -303,5 +353,5 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
   @ReactMethod fun stop(runId: String, promise: Promise) {
     io.execute { sessions[runId]?.close(); promise.resolve(null) }
   }
-  override fun invalidate() { runtimeInstaller.cancel(); sessions.values.toList().forEach { it.close() }; io.shutdownNow(); super.invalidate() }
+  override fun invalidate() { RuntimeInstallFlow.changed = null; runtimeInstaller.cancel(); sessions.values.toList().forEach { it.close() }; io.shutdownNow(); super.invalidate() }
 }

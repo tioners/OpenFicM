@@ -5,6 +5,7 @@ export interface HarnessStatus {
   installed: boolean; available: boolean; version?: string; reason?: string;
   installedVersion?: string; source?: "downloaded" | "bundled" | "none";
   lastInstallMessage?: string; installPending?: boolean;
+  confirmationReady?: boolean; preparedVersion?: string; installDetails?: string;
 }
 export interface HarnessRuntimeEvent { kernel: CliKernel; stage: string; percent: number; message: string }
 export interface HarnessRuntimeRelease { kernel: CliKernel; version: string; installedVersion?: string; pendingUserAction?: boolean }
@@ -22,6 +23,10 @@ interface HarnessNativeModule {
   status(): Promise<HarnessStatuses>;
   checkRuntimeUpdate(kernel: CliKernel): Promise<HarnessRuntimeRelease>;
   installRuntime(kernel: CliKernel): Promise<HarnessRuntimeRelease>;
+  retryRuntimeInstall(kernel: CliKernel): Promise<HarnessRuntimeRelease>;
+  confirmRuntimeInstall(kernel: CliKernel): Promise<void>;
+  cancelPendingRuntimeInstall(kernel: CliKernel): Promise<void>;
+  openPreparedRuntimeInstaller(kernel: CliKernel): Promise<void>;
   cancelRuntimeInstall(): Promise<void>;
   openRuntimeInstallPermission(): Promise<void>;
   uninstallRuntime(kernel: CliKernel): Promise<void>;
@@ -65,3 +70,8 @@ export const installRuntime = (kernel: CliKernel) => moduleOrThrow().installRunt
 export const cancelRuntimeInstall = () => moduleOrThrow().cancelRuntimeInstall();
 export const openRuntimeInstallPermission = () => moduleOrThrow().openRuntimeInstallPermission();
 export const uninstallRuntime = (kernel: CliKernel) => moduleOrThrow().uninstallRuntime(kernel);
+
+export const retryRuntimeInstall = (kernel: CliKernel) => moduleOrThrow().retryRuntimeInstall(kernel);
+export const confirmRuntimeInstall = (kernel: CliKernel) => moduleOrThrow().confirmRuntimeInstall(kernel);
+export const cancelPendingRuntimeInstall = (kernel: CliKernel) => moduleOrThrow().cancelPendingRuntimeInstall(kernel);
+export const openPreparedRuntimeInstaller = (kernel: CliKernel) => moduleOrThrow().openPreparedRuntimeInstaller(kernel);

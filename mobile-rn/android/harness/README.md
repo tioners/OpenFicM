@@ -4,7 +4,7 @@ These are project-owned build helpers and a portability patch, not downloaded CL
 
 ## Separate experimental edition
 
-This is the CLI-spliced experiment on `cli-harness-beta`, version `0.18.0-cli-beta.2`, not the normal release. It is not recommended unless special API requirements need CLI integration. All app IDs are separate from the normal edition.
+This is the CLI-spliced experiment on `cli-harness-beta`, version `0.18.0-cli-beta.3`, not the normal release. It is not recommended unless special API requirements need CLI integration. All app IDs are separate from the normal edition.
 
 ## On-demand components
 
