@@ -1,49 +1,49 @@
-# CLI 按需获取与三个创作内核
+# APP 内增量运行包与三个创作内核
 
-适用范围：`cli-harness-beta` 分支的独立实验版，从 `0.18.0-cli-beta.2` 起。普通版 `main` 不变。
+当前实现：`cli-harness-beta` 分支，从 `0.18.0-cli-beta.4` 起。普通版 `main` 不变。beta.2/3 的组件 APK 安装实现已被替换，历史发布说明仍保留。
 
 ## 用户操作
 
-- 在每个模型的“助手内核”选择原版（默认）/ Codex / AGY。原版无需任何组件安装。
-- 使用 CLI 时，到模型设置中的内核管理面板，先允许此应用安装内核组件。
-- 获取所需内核，等待下载、SHA-512 校验、解压、Android ARM64/Bionic/16 KiB ELF 检查和本机签名。
-- 从 beta.3 起，组装完成后先在 OpenFicM 点“确认安装（前台）”，再在系统安装页确认安装，返回 OpenFicM 后重新探测。下载失败、协议不匹配、组件签名不匹配均会明确报错，不换成其他内核。
-- 检查更新不会自动安装；重新获取 / 更新仍须用户确认。创作任务与内核管理互斥。
-- 卸载组件不删除作品。卸载主应用后，AndroidKeyStore 密钥通常不能延续；旧组件如不再受信任，需先卸载它，再由新安装的主应用重新获取。
+每个模型的“助手内核”可选原版（默认）/ Codex / AGY。原版无需下载。CLI 按需获取后直接在 APP 私有目录校验、解包、启用，无系统安装页。beta.3 的失败缓存可在同一 APP 内免下载导入；不要先卸载 APP，否则旧缓存证书可能丢失。
 
-## 安装中止的诊断与重试（beta.3）
+本版移除 `REQUEST_INSTALL_PACKAGES`、组件 receiver、组件 FileProvider、模板生成和确认安装界面。更新与移除只操作 APP 自己的运行包目录，不写 Android 管理的 APK/nativeLibraryDir。
 
-系统状态 3 (`STATUS_FAILURE_ABORTED`) 只表示安装流程中止。失败详情保存 `EXTRA_STATUS_MESSAGE`、legacyStatus、会话编号及设备版本，可在内核面板复制；不应把它误报为用户主动取消、API 超时或 APK 无效。
+“增量包”是可选运行资源包，不是差分补丁；每次获取某内核仍下载其完整发布归档。
 
-本机签名后先校验 APK 签名，并保留压缩的组件 APK / 元数据于 `cacheDir/harness-ready/<kernel>/`。失败可免下载重试；缓存被系统清理时须重新获取。beta.2 没有保留旧失败包，首次升级仍需重新获取。
+## 数据与信任
 
-`RuntimeInstallFlow` 暂存系统提供的确认 Intent，广播接收器不再启动 Activity；确认由前台用户操作发起。进程重启若丢失确认 Intent，可用缓存重试生成新会话。可取消待确认会话，并忽略旧会话迟到的结果。
+下载仅接受指定来源的 HTTPS URL，沿用手动受限重定向、归档大小/解压上限、SHA-512、tar 路径/普通文件检查及 ARM64/Bionic/16 KiB ELF 校验。下载不使用模型 API Key，使用既有 APP 代理配置或系统 VPN。
 
-备用“使用系统文件安装”通过非导出的 FileProvider 和临时只读授权，向系统 APK 安装器提供同一个已校验的私有缓存组件。不导出密钥，不远程执行，不从缓存直接运行 CLI。文件安装无会话回调，安装后须返回并重新探测。此路径仍须系统授权与用户确认，并不绕过系统安全限制。
+新内核存入 `noBackupFilesDir/cli-runtimes/<kernel>/<binary-sha512>/runtime`。校验后设为只读，写入原子切换的 `current.json`。启动时重新核对实际文件 SHA-512。创作与运行包管理互斥；成功更新后清理旧版本目录。
 
-这些是安装流程兼容性修订与诊断能力，不代表已定位特定手机的根因或已通过实机验收。
+AGY 固定 Google 官方 Android ARM64 manifest 与 `antigravity-public/antigravity-cli/.../android-arm/cli_android_arm64.tar.gz` 发布路径；主 APK 和项目发布附件均不包含 AGY 二进制。
 
-## 下载来源
+Codex 使用本项目基于官方 `rust-v0.172.0`、commit `3d86e43b075adeba2193ec5c22ac92f55afd82e6` 编译的 Android ARM64 dev-small 构建。既有 beta.2 运行包包含 Apache-2.0 LICENSE/NOTICE、Android 修改说明及补丁；不是 OpenAI 官方 Android 发行版。新 APK 不重新构建或重复发布该大运行包。
 
-AGY：固定 Google 官方 Android ARM64 manifest，运行包仅允许 Google 官方 `antigravity-public/antigravity-cli/.../android-arm/cli_android_arm64.tar.gz` 路径。主 APK 和项目发布附件均不包含 AGY 二进制。第三方条款仍适用，不宣称技术方案本身授予授权。
+旧缓存导入只接受本 APP 的 `cacheDir/harness-ready/<kernel>/component.apk`，验证缓存 SHA-512、AndroidKeyStore 中已有证书的 APK 签名、内核记录、文件哈希与 ELF。导入成功后可清除该旧压缩 APK以节约空间；不生成新签名，不交给 PackageInstaller，不从任意外部 APK 导入代码。
 
-Codex：本项目基于官方 `rust-v0.172.0` 代码编译的 Android ARM64 构建。官方源码 commit `3d86e43b075adeba2193ec5c22ac92f55afd82e6`；可移植性修改位于 `mobile-rn/android/harness/codex-android.patch`，构建脚本和 Apache-2.0 LICENSE/NOTICE 与运行包一并提供。这不是 OpenAI 官方 Android 发行版，当前为未做性能优化的 dev-small 构建。下载清单位于 `mobile-rn/android/harness/codex-runtime-release.json`。
+## 启动路径
 
-下载不使用模型 API Key。应用内代理通过既有代理设置提供；系统 VPN 路径保留。不接受用户提供的任意可执行文件 URL。
+Android 10+ 支持直接调用系统动态加载器：
 
-## 本机安装实现
+```text
+/system/bin/linker64 <absolute-private-runtime-path> <CLI-args...>
+```
 
-- `RuntimeInstaller.kt`：可信来源下载、哈希校验、流式 tar 提取与 ELF 检查、组件组装与签名、PackageInstaller 会话。
-- `RuntimeInstallReceiver.kt`：系统安装确认和安装结果，非导出 receiver。
-- `HarnessModule.kt`：验证本机组件签名和元数据，从系统 `nativeLibraryDir` 解析固定 CLI 文件；保留主 APK 的小型进程组 launcher 和 Codex 模型目录。
-- `native-bridge.ts` / `harness-settings.tsx`：获取、进度、取消、更新检查、权限、卸载及返回应用时刷新状态。
-- `build-runtime-templates.mjs`：用本地 SDK aapt2 生成四个未签名、无 CLI/代码/权限的组件模板，Gradle preBuild 自动执行。模板无任何内置签名密钥。
-- 主 APK 通过 packaging excludes 排除 Codex / AGY 二进制。项目编译产生的运行包、模板和 APK 为生成产物，不跟踪到 Git。
+执行的程序入口是系统 linker；内核只作为已校验、只读的 ELF 数据映射，不对 app_data_file 直接 execve。未降低 targetSdkVersion，未改变 UID、SELinux 或系统安装权限。Android 9 使用其仍允许的旧路径。
 
-内核组件仅含对应 CLI native library 和版本/哈希记录。使用 AndroidKeyStore 的每设备独立密钥签名；主应用验证组件的系统签名，绝不对下载目录 chmod 后直接执行。组件包名使用各实验 APK 自身 applicationId 前缀，普通版与本地预览版相互隔离。
+主 APK保留项目自己的小型进程组 launcher 和 `libopenficm_runtime_compat.so`，均由 `build-runtime-loader.mjs` 使用 NDK 编译。真正的 Codex / AGY 原生 CLI 仍是功能内核，不替换成 HTTP 包装器或虚假 agent。
 
-## 验收范围
+兼容层仅在系统 linker 运行、且目标位于本 APP 固定内核目录时启用：处理自己的 `/proc/self/exe`、常见读取/auxv 调用，及固定内核的 `execv`/`execve`/`posix_spawn` 重启路径。其他文件、系统命令、权限、模型协议和跨进程路径不被改写。直接系统调用或特殊子进程可能不在覆盖范围内；AGY 自包含程序的兼容性尚未在用户手机验收。
 
-仅做交付必要的 TypeScript 检查、Android 编译、APK 内容和签名检查。未做手机端组件组装/安装/执行、真实模型 API 或商店审核验收；不承诺所有 Android/OEM 允许此路径，也不把签名/编译成功说成手机功能验收通过。
+## 错误反馈与验收
 
-主 APK 的减重不意味着总下载/磁盘占用降低同等数值；每个 CLI 需要运行包、解压数据、签名 APK 和系统安装副本的暂存空间。
+SHA/ELF 失败不启用；加载失败显示 linker/CLI 输出、设备型号及 Android 版本，可复制详情，不包含模型 API Key。AGY 若只启动了 Bun/Node 而没有自包含入口，会明确报错，不误报可用。不静默切换原版或其他 CLI。
+
+仅做必要的类型检查、APK/小型原生模块编译、签名/包内容检查；未做额外测试套件，也未宣称 Android 16 实机或真实模型调用成功。厂商策略、第三方许可及应用商店动态代码规则仍须分别核对，不能以此方案推导授权或审核通过。
+
+## 参考的官方/一手源码
+
+- Android 16 bionic linker：`https://android.googlesource.com/platform/bionic/+/refs/heads/android16-release/linker/linker_main.cpp`，直接入口及 `load_executable`。
+- Termux 项目技术文档：`https://github.com/termux/termux-exec-package/blob/master/site/pages/en/projects/docs/technical/index.md`，System Linker Exec 及自身路径、子进程、直接系统调用限制。
+- Bun 官方自包含运行图：`https://github.com/oven-sh/bun/tree/main/src/standalone_graph`，自包含程序加载结构；未将当前源码当作 AGY 内部版本的保证。

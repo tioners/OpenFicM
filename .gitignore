@@ -46,3 +46,4 @@ desktop/out
 /mobile-rn/android/app/*.keystore
 /mobile-rn/android/local.properties
 /.probe/
+/mobile-rn/android/app/src/main/jniLibs/**/libopenficm_runtime_compat.so

@@ -107,8 +107,8 @@ android {
        applicationId 'com.openfic.mobile.beta.cli'
         minSdkVersion 28
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 4
-        versionName "0.18.0-cli-beta.3"
+        versionCode 5
+        versionName "0.18.0-cli-beta.4"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
@@ -151,12 +151,11 @@ android {
     packagingOptions {
         jniLibs {
             excludes += ["**/libopenficm_agy.so", "**/libopenficm_codex.so"]
-            keepDebugSymbols += ["**/libopenficm_launcher.so"]
+            keepDebugSymbols += ["**/libopenficm_launcher.so", "**/libopenficm_runtime_compat.so"]
             // Only the tiny launcher ships in the host; CLI payloads are optional components.
             useLegacyPackaging true
         }
     }
-    sourceSets.main.assets.srcDir(layout.buildDirectory.dir("generated/harnessRuntimeTemplates"))
     androidResources {
         ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~:agy.json:codex.json'
     }
@@ -212,16 +211,12 @@ dependencies {
     }
 }
 
-// Templates contain no CLI, credentials, executable code, or shared signing keys.
-def runtimeTemplates = tasks.register("generateHarnessRuntimeTemplates", Exec) {
-    def generator = file("../../scripts/build-runtime-templates.mjs")
-    def templateOutput = layout.buildDirectory.dir("generated/harnessRuntimeTemplates").get().asFile
-    inputs.file(generator)
-    inputs.property("buildTools", rootProject.ext.buildToolsVersion)
-    inputs.property("compileSdk", rootProject.ext.compileSdkVersion)
-    outputs.dir(templateOutput)
-    commandLine "node", generator.absolutePath, "--sdk-root", android.sdkDirectory.absolutePath,
-        "--build-tools", rootProject.ext.buildToolsVersion.toString(), "--api", rootProject.ext.compileSdkVersion.toString(),
-        "--output", templateOutput.absolutePath
+// The host ships only project-owned tiny helpers, never either CLI payload.
+def runtimeLoader = tasks.register("buildHarnessRuntimeLoader", Exec) {
+    def generator = file("../../scripts/build-runtime-loader.mjs")
+    inputs.files(generator, file("../harness/launcher.c"), file("../harness/runtime-compat.c"))
+    outputs.files(file("src/main/jniLibs/arm64-v8a/libopenficm_launcher.so"), file("src/main/jniLibs/arm64-v8a/libopenficm_runtime_compat.so"))
+    environment "ANDROID_HOME", android.sdkDirectory.absolutePath
+    commandLine "node", generator.absolutePath
 }
-tasks.named("preBuild").configure { dependsOn(runtimeTemplates) }
+tasks.named("preBuild").configure { dependsOn(runtimeLoader) }

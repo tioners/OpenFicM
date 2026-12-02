@@ -6,8 +6,8 @@ import { Button, ErrorNotice, SheetBackdrop } from "@/components/ui";
 import { ASSISTANT_KERNEL_LABELS, assertKernelCompatibility, type AssistantKernel, type CliKernel } from "@/agent/harness/kernel-policy";
 import {
   cancelRuntimeInstall, checkRuntimeUpdate, getHarnessStatuses, installRuntime,
-  retryRuntimeInstall, confirmRuntimeInstall, cancelPendingRuntimeInstall, openPreparedRuntimeInstaller,
-  openRuntimeInstallPermission, subscribeRuntimeInstall, uninstallRuntime,
+  importRuntimeCache,
+  subscribeRuntimeInstall, uninstallRuntime,
   type HarnessRuntimeEvent, type HarnessStatuses,
 } from "@/agent/harness/native-bridge";
 import { getModelAssistantKernel, setModelAssistantKernel } from "@/settings/assistant-kernels";
@@ -32,38 +32,35 @@ export function HarnessStatusPanel() {
     void refresh();
     const unsubscribe = subscribeRuntimeInstall(event => {
       setProgress(event);
-      if (event.stage === "installResult" || event.stage === "pendingUserAction") void refresh();
+      if (event.stage === "ready") void refresh();
     });
     const appState = AppState.addEventListener("change", state => { if (state === "active") void refresh(); });
     return () => { unsubscribe(); appState.remove(); };
   }, [refresh]);
-  const act = async (kernel: CliKernel, operation: "install" | "check" | "uninstall" | "retry" | "confirm" | "file" | "cancelPending") => {
+  const act = async (kernel: CliKernel, operation: "install" | "check" | "uninstall" | "import") => {
     setBusy(kernel); setError(""); setProgress(null);
     try {
       if (operation === "check") {
         const release = await checkRuntimeUpdate(kernel);
         setUpdates(old => ({ ...old, [kernel]: release.version === release.installedVersion ? `已是当前版本 ${release.version}` : `可获取版本 ${release.version}` }));
       } else if (operation === "install") await installRuntime(kernel);
-      else if (operation === "retry") await retryRuntimeInstall(kernel);
-      else if (operation === "confirm") await confirmRuntimeInstall(kernel);
-      else if (operation === "file") await openPreparedRuntimeInstaller(kernel);
-      else if (operation === "cancelPending") await cancelPendingRuntimeInstall(kernel);
+      else if (operation === "import") await importRuntimeCache(kernel);
       else await uninstallRuntime(kernel);
     } catch (e) { setError(e instanceof Error ? e.message : "内核操作失败"); }
     finally { setBusy(null); await refresh(); }
   };
   const confirmInstall = (kernel: CliKernel) => Alert.alert(
-    `获取 ${ASSISTANT_KERNEL_LABELS[kernel]}`,
+    `获取 ${ASSISTANT_KERNEL_LABELS[kernel]} 增量包`,
     kernel === "agy"
-      ? "由本手机直接从 Google 官方来源下载 AGY，不经过项目镜像；第三方条款仍适用。本应用会在本机组装并签名内核组件，返回此页点“确认安装（前台）”，随后在系统页面确认。无需会员登录。下载及安装需额外空间，建议使用 Wi-Fi 并预留至少 1.5 GB。"
-      : "下载基于官方开源 Codex 编译的 OpenFicM Android ARM64 运行包，保留许可说明。返回此页点“确认安装（前台）”，随后确认安装独立内核组件。下载及安装需额外空间，建议使用 Wi-Fi 并预留至少 2 GB。",
-    [{ text: "取消", style: "cancel" }, { text: "获取并安装", onPress: () => void act(kernel, "install") }],
+      ? "由本手机直接从 Google 官方来源下载 AGY，并在 APP 私有目录校验、解包后启用，不安装组件 APK、不要求会员登录。第三方条款仍适用。需要额外空间；AGY 自包含程序的 Android 加载兼容性仍待实机反馈。"
+      : "下载基于官方开源 Codex 编译的 Android ARM64 运行包，在 APP 内校验、解包后启用，不弹系统安装界面。保留许可说明；建议使用 Wi-Fi 并预留至少 1 GB 空间。",
+    [{ text: "取消", style: "cancel" }, { text: "获取并启用", onPress: () => void act(kernel, "install") }],
   );
   return <>
     <CliExperimentalNotice />
     <View style={styles.panel}>
       <Text style={styles.title}>三个创作助手内核</Text>
-      <Text style={styles.hint}>在每个模型的“助手内核”中自行选择：原版（默认）、Codex 或 AGY。原版无需下载；两个 CLI 按需获取，在手机本地运行，不依赖电脑或远程服务，不自动换内核。</Text>
+      <Text style={styles.hint}>在每个模型的“助手内核”中自行选择：原版（默认）、Codex 或 AGY。原版无需下载；两个 CLI 以增量运行包按需获取，在 APP 内解包并本地运行，不依赖电脑或远程服务，不自动换内核。</Text>
       <View style={styles.statusRow}>
         <Text style={styles.optionTitle}>{ASSISTANT_KERNEL_LABELS.native}</Text>
         <Text style={styles.hint}>随应用提供 · 默认可用 · 配置模型后即可创作</Text>
@@ -76,25 +73,19 @@ export function HarnessStatusPanel() {
           {status?.lastInstallMessage ? <Text style={styles.hint}>{status.lastInstallMessage}</Text> : null}
           {updates[kernel] ? <Text style={styles.hint}>{updates[kernel]}</Text> : null}
           {progress?.kernel === kernel ? <Text accessibilityLiveRegion="polite" style={styles.hint}>{progress.message}{progress.percent >= 0 ? ` · ${progress.percent}%` : ""}</Text> : null}
-          {status?.preparedVersion ? <Text style={styles.hint}>已缓存安装包 · {status.preparedVersion} · 可免下载重试（缓存可能被系统清理）</Text> : null}
+          {status?.legacyPreparedVersion ? <Text style={styles.hint}>找到 beta.3 缓存 · {status.legacyPreparedVersion} · 可免下载导入，不安装 APK</Text> : null}
           <View style={styles.actions}>
-            {status?.confirmationReady ? <Button label="确认安装（前台）" disabled={busy !== null} onPress={() => void act(kernel, "confirm")} /> : null}
-            {status?.preparedVersion ? <>
-              <Button label="重试安装（免下载）" disabled={busy !== null} onPress={() => void act(kernel, "retry")} />
-              <Button label="使用系统文件安装" disabled={busy !== null} onPress={() => Alert.alert("使用系统文件安装", "将同一个已校验、本机签名的缓存组件交给系统 APK 安装器，不重新下载。该路径没有会话结果回调，安装后请返回并重新探测。", [{ text: "取消", style: "cancel" }, { text: "打开安装器", onPress: () => void act(kernel, "file") }])} />
-            </> : null}
-            {status?.confirmationReady ? <Button label="取消待确认安装" disabled={busy !== null} onPress={() => void act(kernel, "cancelPending")} /> : null}
-            {status?.installDetails ? <Button label="复制安装失败详情" onPress={() => void Clipboard.setStringAsync(status.installDetails ?? "").then(() => Alert.alert("已复制", "可将完整安装状态、系统错误和设备版本发给开发者；不包含模型 API Key。")).catch(e => setError(e instanceof Error ? e.message : "复制失败"))} /> : null}
-            <Button label={status?.installed ? "重新获取 / 更新" : "获取内核"} disabled={loading || busy !== null || Boolean(status?.installPending)} onPress={() => confirmInstall(kernel)} />
-            <Button label="检查更新" disabled={loading || busy !== null || Boolean(status?.installPending)} onPress={() => void act(kernel, "check")} />
-            {status?.source === "downloaded" ? <Button label="卸载组件" disabled={busy !== null || Boolean(status.installPending)} onPress={() => Alert.alert("卸载内核组件", "作品不会被删除；本模型仍保留内核选择，重新获取后才能继续使用。", [{ text: "取消", style: "cancel" }, { text: "打开系统卸载", style: "destructive", onPress: () => void act(kernel, "uninstall") }])} /> : null}
+            {status?.legacyPreparedVersion ? <Button label="导入上次下载（免下载）" disabled={busy !== null} onPress={() => void act(kernel, "import")} /> : null}
+            {status?.installDetails ? <Button label="复制内核错误详情" onPress={() => void Clipboard.setStringAsync(status.installDetails ?? "").then(() => Alert.alert("已复制", "可将加载错误和设备版本发给开发者；不包含模型 API Key。")).catch(e => setError(e instanceof Error ? e.message : "复制失败"))} /> : null}
+            <Button label={status?.installed ? "重新获取 / 更新" : "获取增量包"} disabled={loading || busy !== null} onPress={() => confirmInstall(kernel)} />
+            <Button label="检查更新" disabled={loading || busy !== null} onPress={() => void act(kernel, "check")} />
+            {status?.source === "downloaded" ? <Button label="移除内核包" disabled={busy !== null} onPress={() => Alert.alert("移除 APP 内核包", "作品不会被删除；本模型仍保留内核选择，重新获取后才能继续使用。", [{ text: "取消", style: "cancel" }, { text: "移除", style: "destructive", onPress: () => void act(kernel, "uninstall") }])} /> : null}
           </View>
         </View>;
       })}
-      <Text style={styles.hint}>首次获取前请允许安装内核组件。下载完成后点“确认安装（前台）”，再确认系统安装。失败时可免下载重试或使用系统文件安装，并复制完整失败详情。主 APK 不捆绑 CLI 大文件；内核只从系统安装目录执行。仅支持 Android ARM64，系统兼容性待用户反馈。oh-story 使用已启用的技能内容；启动探测不等于模型 API 测试。</Text>
+      <Text style={styles.hint}>无需允许安装未知应用，不生成或安装组件 APK。下载后校验并在 APP 私有目录启用；Android 10+ 通过系统 linker 加载，只读运行包不直接 exec。beta.3 的已下载缓存可导入。仅支持 Android ARM64，加载兼容性待用户反馈，不保证商店审核适用。oh-story 使用已启用技能；启动探测不等于模型 API 测试。</Text>
       {busy ? <Button label="取消获取 / 检查" onPress={() => void cancelRuntimeInstall().catch(e => setError(e instanceof Error ? e.message : "取消失败"))} /> : null}
       {error ? <ErrorNotice message={error} /> : null}
-      <Button label="允许安装内核组件" onPress={() => void openRuntimeInstallPermission().catch(e => setError(e instanceof Error ? e.message : "打开权限设置失败"))} />
       <Button label="重新探测内核" onPress={() => void refresh()} loading={loading} disabled={busy !== null} />
     </View>
   </>;
@@ -137,7 +128,7 @@ export function ModelKernelPicker({ model, provider, onClose, onSaved }: { model
           <Text style={styles.hint}>{invalid || (kernel === "agy" ? "Gemini 兼容 API；需符合 AGY 的原生协议和接入规则" : kernel === "codex" ? "OpenAI Responses API；作品写入继续使用应用工具" : "原版创作助手，默认使用；兼容原有模型配置，无需下载 CLI")}</Text>
         </Pressable>;
       })}
-      <Text style={styles.hint}>这里只保存内核偏好。真正运行前还会检查已安装的内核是否可用，不会静默换内核或转换接口协议。</Text>
+      <Text style={styles.hint}>这里只保存内核偏好。真正运行前还会检查已获取的内核包是否可用，不会静默换内核或转换接口协议。</Text>
       {error ? <ErrorNotice message={error} /> : null}
       <Button label="保存内核选择" onPress={() => void save()} disabled={loading || Boolean(compatibility(selected))} loading={saving} />
       <Button label="取消" onPress={onClose} />

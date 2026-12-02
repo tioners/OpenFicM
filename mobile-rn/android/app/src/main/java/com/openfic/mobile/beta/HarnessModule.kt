@@ -6,7 +6,6 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.ReadableMap
-import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,7 +17,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** 仅执行 APK 安装目录中的两个固定 CLI。禁止任意路径、shell 拼接及 filesDir chmod+exec。 */
+/** Fixed CLI bundles: API 29+ loads through the system linker; no writable-file execve or package install. */
 class HarnessModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
   override fun getName() = "OpenFicMHarness"
   private val io = Executors.newCachedThreadPool()
@@ -34,9 +33,6 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
     context.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java).emit("OpenFicMHarnessRuntimeEvent", event)
   }
   private val runtimeInstaller = RuntimeInstaller(context, ::emitRuntime)
-  init {
-    RuntimeInstallFlow.changed = { kernel -> emitRuntime(kernel, "installResult", -1, runtimeInstaller.lastMessage(kernel)) }
-  }
   private class SetupError(message: String) : IllegalArgumentException(message)
   private val root get() = File(context.filesDir, "harness").canonicalFile
 
@@ -67,6 +63,19 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
   }
 
   private fun launcher(): File = File(context.applicationInfo.nativeLibraryDir, "libopenficm_launcher.so").canonicalFile
+  private fun runtimeCommand(binary: File, arguments: List<String>): List<String> =
+    if (android.os.Build.VERSION.SDK_INT >= 29) listOf("/system/bin/linker64", binary.absolutePath) + arguments
+    else listOf(binary.absolutePath) + arguments
+  private fun configureLoader(env: MutableMap<String, String>, binary: File) {
+    if (android.os.Build.VERSION.SDK_INT < 29) return
+    val compat = File(context.applicationInfo.nativeLibraryDir, "libopenficm_runtime_compat.so").canonicalFile
+    require(compat.isFile) { "缺少系统加载器兼容模块，请更新 APK" }
+    env["LD_PRELOAD"] = compat.absolutePath
+    env["OPENFICM_RUNTIME_ROOT"] = runtimeInstaller.runtimeRoot.absolutePath
+    env["OPENFICM_RUNTIME_EXECUTABLE"] = binary.absolutePath
+    env["TERMUX_EXEC__PROC_SELF_EXE"] = binary.absolutePath
+  }
+
 
   private fun emit(id: String, type: String, values: Map<String, Any?> = emptyMap()) {
     if (!context.hasActiveReactInstance()) return
@@ -86,32 +95,30 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
         val row = Arguments.createMap()
         row.putBoolean("installed", false); row.putBoolean("available", false)
         row.putString("lastInstallMessage", runtimeInstaller.lastMessage(kernel))
-        row.putBoolean("installPending", runtimeInstaller.hasPendingInstall())
-        row.putBoolean("confirmationReady", RuntimeInstallFlow.hasConfirmation(kernel) && runtimeInstaller.pendingFor(kernel))
+        row.putBoolean("installPending", false)
         row.putString("installDetails", runtimeInstaller.lastDetails(kernel))
         try {
-          runtimeInstaller.preparedVersion(kernel)?.let { row.putString("preparedVersion", it) }
-          if (runtimeInstaller.hasComponent(kernel)) {
-            row.putBoolean("installed", true); row.putString("source", "downloaded")
-          }
+          runtimeInstaller.legacyPreparedVersion(kernel)?.let { row.putString("legacyPreparedVersion", it) }
           val metadata = runtimeInstaller.installed(kernel)
           val file = executable(kernel)
           row.putBoolean("installed", file.isFile)
           if (metadata != null) row.putString("installedVersion", metadata.getString("version"))
           row.putString("source", if (metadata != null) "downloaded" else if (file.isFile) "bundled" else "none")
           val catalogReady = kernel != "codex" || context.assets.list("harness")?.contains("codex-model-catalog.json") == true
-          if (!file.isFile || !file.canExecute() || !launcher().isFile || !catalogReady) {
-            row.putString("reason", "尚未安装可执行的 $kernel Android 内核，请在此按需获取")
-          } else if (synchronized(lock) { starting || sessions.isNotEmpty() || maintaining } || runtimeInstaller.hasPendingInstall()) {
-            row.putString("reason", "内核任务或安装正在进行，请完成后重新探测")
+          if (!file.isFile || !file.canRead() || !launcher().isFile || !catalogReady) {
+            row.putString("reason", "尚未获取 $kernel 内核增量包，请在 APP 内获取或导入旧缓存")
+          } else if (synchronized(lock) { starting || sessions.isNotEmpty() || maintaining }) {
+            row.putString("reason", "CLI 任务或内核获取正在进行，请完成后重新探测")
           } else {
             var process: Process? = null
             try {
               val probeHome = File(root, "probe/$kernel").apply { mkdirs() }
-              val builder = ProcessBuilder(file.absolutePath, "--version").directory(probeHome).redirectErrorStream(true)
+              val verified = runtimeInstaller.verifyExecutable(kernel)
+              val builder = ProcessBuilder(runtimeCommand(verified, listOf("--version"))).directory(probeHome).redirectErrorStream(true)
               val originalPath = builder.environment()["PATH"] ?: "/system/bin"
               builder.environment().clear()
               builder.environment().putAll(mapOf("PATH" to originalPath, "HOME" to probeHome.absolutePath, "CODEX_HOME" to probeHome.absolutePath, "TMPDIR" to context.cacheDir.absolutePath))
+              configureLoader(builder.environment(), verified)
               val running = builder.start(); process = running
               val output = StringBuilder()
               val reader = Thread { try { running.inputStream.bufferedReader().use { r ->
@@ -122,9 +129,16 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
               if (!running.waitFor(8, TimeUnit.SECONDS)) throw IllegalStateException("Probe timeout")
               reader.join(500)
               val text = synchronized(output) { output.toString().trim() }
-              if (running.exitValue() != 0 || !Regex("\\d+\\.\\d+").containsMatchIn(text)) throw IllegalStateException("Probe failed")
+              if (running.exitValue() != 0 || !Regex("\\d+\\.\\d+").containsMatchIn(text)) throw IllegalStateException("exit=${running.exitValue()}: ${text.take(800)}")
+              if (kernel == "agy" && Regex("(?i)\\b(?:bun|node)\\b").containsMatchIn(text) && !Regex("(?i)antigravity|agy").containsMatchIn(text)) {
+                throw IllegalStateException("AGY 自包含入口未被加载，输出为：${text.take(300)}；请反馈此加载兼容问题")
+              }
               row.putBoolean("available", true); row.putString("version", text.take(180))
-            } catch (_: Exception) { row.putString("reason", "$kernel 已安装但启动探测失败，请检查 ABI、Android 执行限制和系统版本") }
+            } catch (e: Exception) {
+              val reason = "$kernel APP 内加载探测失败：${e.message ?: e.javaClass.simpleName}"
+              row.putString("reason", reason)
+              row.putString("installDetails", "kernel=$kernel\nloader=system-linker\ndevice=${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}\nAndroid=${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})\nerror=$reason")
+            }
             finally { process?.destroy(); if (process?.isAlive == true) process.destroyForcibly() }
           }
         } catch (e: Exception) { row.putString("reason", e.message ?: "读取内核组件失败") }
@@ -135,11 +149,10 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
     }
   }
 
-  private fun maintainRuntime(promise: Promise, allowPendingKernel: String? = null, action: () -> JSONObject) {
+  private fun maintainRuntime(promise: Promise, action: () -> JSONObject) {
     synchronized(lock) {
-      val pending = if (allowPendingKernel == null) runtimeInstaller.hasPendingInstall() else runtimeInstaller.hasPendingOtherThan(allowPendingKernel)
-      if (starting || sessions.isNotEmpty() || maintaining || pending) {
-        promise.reject("RUNTIME_BUSY", "请先停止 CLI 创作任务并完成系统安装确认，再管理内核"); return
+      if (starting || sessions.isNotEmpty() || maintaining) {
+        promise.reject("RUNTIME_BUSY", "请先停止 CLI 创作任务，再管理 APP 内核包"); return
       }
       maintaining = true
     }
@@ -152,60 +165,15 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
           is Number -> result.putDouble(key, value.toDouble())
         } }
         promise.resolve(result)
-      } catch (e: Exception) { promise.reject("RUNTIME_INSTALL", e.message ?: "内核获取失败，请检查网络、空间和系统安装权限") }
-      catch (_: LinkageError) { promise.reject("RUNTIME_SIGNING", "此 Android 系统无法加载本机签名组件，请反馈系统版本") }
+      } catch (e: Exception) { promise.reject("RUNTIME_INSTALL", e.message ?: "内核获取失败，请检查网络、空间和运行包来源") }
+      catch (_: LinkageError) { promise.reject("RUNTIME_VERIFY", "此系统无法自检旧缓存；可直接重新获取内核增量包") }
       finally { synchronized(lock) { maintaining = false } }
     }
   }
   @ReactMethod fun checkRuntimeUpdate(kernel: String, promise: Promise) = maintainRuntime(promise) { runtimeInstaller.checkUpdate(kernel) }
   @ReactMethod fun installRuntime(kernel: String, promise: Promise) = maintainRuntime(promise) { runtimeInstaller.install(kernel) }
-  @ReactMethod fun retryRuntimeInstall(kernel: String, promise: Promise) = maintainRuntime(promise, kernel) { runtimeInstaller.retryInstall(kernel) }
-  @ReactMethod fun cancelPendingRuntimeInstall(kernel: String, promise: Promise) = maintainRuntime(promise, kernel) {
-    runtimeInstaller.cancelPendingSession(kernel); JSONObject().put("kernel", kernel)
-  }
-  @ReactMethod fun confirmRuntimeInstall(kernel: String, promise: Promise) {
-    synchronized(lock) {
-      if (starting || sessions.isNotEmpty() || maintaining) { promise.reject("RUNTIME_BUSY", "请先停止 CLI 任务或等待获取完成"); return }
-      maintaining = true
-    }
-    UiThreadUtil.runOnUiThread {
-      try {
-        require(kernel == "codex" || kernel == "agy")
-        val activity = context.currentActivity ?: throw SetupError("请返回 OpenFicM 前台页面后确认安装")
-        require(!activity.isFinishing && !activity.isDestroyed) { "前台页面已关闭，请返回后重试" }
-        val confirmation = RuntimeInstallFlow.confirmation(kernel) ?: throw SetupError("没有待确认的系统页面，请点“重试安装（免下载）”")
-        activity.startActivity(confirmation); promise.resolve(null)
-      } catch (e: Exception) { promise.reject("RUNTIME_CONFIRM", e.message ?: "无法从前台打开安装确认") }
-      finally { synchronized(lock) { maintaining = false } }
-    }
-  }
-  @ReactMethod fun openPreparedRuntimeInstaller(kernel: String, promise: Promise) {
-    synchronized(lock) {
-      if (starting || sessions.isNotEmpty() || maintaining || runtimeInstaller.hasPendingOtherThan(kernel)) {
-        promise.reject("RUNTIME_BUSY", "请先停止 CLI 任务或完成另一内核的安装"); return
-      }
-      maintaining = true
-    }
-    io.execute {
-      try {
-        val intent = runtimeInstaller.fileInstallIntent(kernel)
-        UiThreadUtil.runOnUiThread {
-          try {
-            val activity = context.currentActivity ?: throw SetupError("请返回 OpenFicM 前台页面后安装")
-            require(!activity.isFinishing && !activity.isDestroyed)
-            activity.startActivity(intent); promise.resolve(null)
-          } catch (e: Exception) { promise.reject("RUNTIME_FILE_INSTALL", e.message ?: "无法打开系统文件安装器") }
-          finally { synchronized(lock) { maintaining = false } }
-        }
-      } catch (e: Exception) { synchronized(lock) { maintaining = false }; promise.reject("RUNTIME_FILE_INSTALL", e.message ?: "缓存安装包不可用，请重新获取") }
-      catch (_: LinkageError) { synchronized(lock) { maintaining = false }; promise.reject("RUNTIME_FILE_INSTALL", "无法自检组件 APK，请反馈系统版本") }
-    }
-  }
+  @ReactMethod fun importRuntimeCache(kernel: String, promise: Promise) = maintainRuntime(promise) { runtimeInstaller.importLegacyPrepared(kernel) }
   @ReactMethod fun cancelRuntimeInstall(promise: Promise) { runtimeInstaller.cancel(); promise.resolve(null) }
-  @ReactMethod fun openRuntimeInstallPermission(promise: Promise) {
-    try { runtimeInstaller.openPermission(); promise.resolve(null) }
-    catch (_: Exception) { promise.reject("RUNTIME_PERMISSION", "无法打开系统安装权限页面，请在系统设置中允许此应用安装未知应用") }
-  }
   @ReactMethod fun uninstallRuntime(kernel: String, promise: Promise) = maintainRuntime(promise) {
     runtimeInstaller.uninstall(kernel); JSONObject().put("kernel", kernel)
   }
@@ -221,7 +189,7 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
 
   @ReactMethod fun start(options: ReadableMap, promise: Promise) {
     synchronized(lock) {
-      if (starting || sessions.isNotEmpty() || maintaining || runtimeInstaller.hasPendingInstall()) { promise.reject("HARNESS_BUSY", "已有手机 CLI 任务或内核安装在进行，请先停止任务或完成安装确认"); return }
+      if (starting || sessions.isNotEmpty() || maintaining) { promise.reject("HARNESS_BUSY", "已有手机 CLI 任务或内核获取在进行，请先停止任务或等待完成"); return }
       starting = true
     }
     io.execute {
@@ -230,7 +198,7 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
         val data = JSONObject(options.toHashMap())
         val kernel = data.getString("kernel"); val id = data.getString("runId")
         require(Regex("[a-zA-Z0-9_-]{1,100}").matches(id)) { "Invalid run ID" }
-        val binary = executable(kernel); val launch = launcher(); require(launch.isFile && launch.canExecute()); require(binary.isFile && binary.canExecute()) { "Runtime not installed" }
+        val binary = runtimeInstaller.verifyExecutable(kernel); val launch = launcher(); require(launch.isFile && launch.canExecute()); require(binary.isFile && binary.canRead()) { "Runtime not installed" }
         val scope = data.getString("scope"); require(scope.length in 1..1024) { "Invalid scope" }
         val home = File(root, "homes/$kernel/${hash(scope)}").apply { mkdirs() }.canonicalFile
         val workspace = File(root, "workspaces/${hash(scope)}").apply { mkdirs() }.canonicalFile
@@ -277,17 +245,18 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
           // Model metadata can force Code Mode despite feature=false. Ship the
           // reviewed public catalog with direct MCP exposure and no native patch tool.
           val catalog = try { context.assets.open("harness/codex-model-catalog.json").bufferedReader().use { it.readText() } }
-            catch (_: Exception) { throw SetupError("Codex 缺少手机作品工具目录，请安装完整双内核 APK") }
+            catch (_: Exception) { throw SetupError("Codex 缺少手机作品工具目录，请更新 CLI 实验版 APK") }
           val catalogPath = "model-catalog.json"
           writeInside(home, catalogPath, catalog)
           val modelConfig = "model_catalog_json = ${JSONObject.quote(File(home, catalogPath).absolutePath)}\n"
           writeInside(home, "config.toml", modelConfig + settings + bridge)
         }
         val launcherToken = java.util.UUID.randomUUID().toString()
-        val builder = ProcessBuilder(listOf(launch.absolutePath, binary.absolutePath) + args).directory(workspace)
+        val builder = ProcessBuilder(listOf(launch.absolutePath) + runtimeCommand(binary, args)).directory(workspace)
         val path = builder.environment()["PATH"] ?: "/system/bin"
         val env = builder.environment(); env.clear()
         env.putAll(mapOf("HOME" to home.absolutePath, "CODEX_HOME" to home.absolutePath, "TMPDIR" to context.cacheDir.absolutePath, "PATH" to path, "SHELL" to "/system/bin/sh", "OPENFICM_TOOL_BRIDGE_TOKEN" to token, "OPENFICM_LAUNCHER_TOKEN" to launcherToken))
+        configureLoader(env, binary)
         // 应用内 HTTP 代理要显式传给 CLI；不能以为 OkHttp 的设置会影响另一个进程。
         val proxy = ProxyConfigStore.load(context)
         if (proxy.protocol.isNotBlank() && proxy.port > 0) {
@@ -353,5 +322,5 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
   @ReactMethod fun stop(runId: String, promise: Promise) {
     io.execute { sessions[runId]?.close(); promise.resolve(null) }
   }
-  override fun invalidate() { RuntimeInstallFlow.changed = null; runtimeInstaller.cancel(); sessions.values.toList().forEach { it.close() }; io.shutdownNow(); super.invalidate() }
+  override fun invalidate() { runtimeInstaller.cancel(); sessions.values.toList().forEach { it.close() }; io.shutdownNow(); super.invalidate() }
 }

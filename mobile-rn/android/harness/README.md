@@ -4,11 +4,11 @@ These are project-owned build helpers and a portability patch, not downloaded CL
 
 ## Separate experimental edition
 
-This is the CLI-spliced experiment on `cli-harness-beta`, version `0.18.0-cli-beta.3`, not the normal release. It is not recommended unless special API requirements need CLI integration. All app IDs are separate from the normal edition.
+This is the CLI-spliced experiment on `cli-harness-beta`, version `0.18.0-cli-beta.4`, not the normal release. It is not recommended unless special API requirements need CLI integration. All app IDs are separate from the normal edition.
 
-## On-demand components
+## App-local optional runtime bundles
 
-The host APK retains the default original assistant and adapters, but excludes Codex / AGY binaries. The user chooses the kernel per model and explicitly downloads/installs optional runtime components. See `docs/CLI_ON_DEMAND_INSTALLATION.md` at the repository root. The device signs its own component with AndroidKeyStore; no shared signing key is embedded. AGY is fetched directly from Google, not from project release assets. This is implemented but not phone-verified.
+The host retains the default original assistant and adapters, but excludes Codex / AGY binaries. Optional bundles are downloaded, validated and activated in app-private data, without PackageInstaller, component APKs or installation permission. Android 10+ loads them using the system linker; the host keeps its small process-group launcher and scoped runtime compatibility library. No target SDK downgrade, UID change or remote execution is involved. See `docs/CLI_ON_DEMAND_INSTALLATION.md` at the repository root. This is implemented but not phone-verified, particularly for AGY's self-contained executable and OEM-specific restrictions. AGY remains an official direct download, not a project release asset.
 
 ## Codex
 
