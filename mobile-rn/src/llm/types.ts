@@ -25,6 +25,10 @@ export interface AgentMessage {
    * 否则报 "The reasoning_text in the thinking mode must be passed back to the API"。
    */
   reasoningItems?: Record<string, unknown>[];
+  /** Original Gemini model parts, including opaque thought signatures; replay without rebuilding. */
+  geminiParts?: Record<string, unknown>[];
+  /** Original Anthropic-compatible content blocks, including signed thinking/tool blocks. */
+  anthropicContent?: Record<string, unknown>[];
 }
 
 export interface AgentToolDefinition {
@@ -40,4 +44,8 @@ export interface ModelTurn {
   reasoningContent?: string;
   /** 见 AgentMessage.reasoningItems；没有时省略。 */
   reasoningItems?: Record<string, unknown>[];
+  /** See AgentMessage.geminiParts. */
+  geminiParts?: Record<string, unknown>[];
+  /** Original Anthropic-compatible content blocks, including signed thinking/tool blocks. */
+  anthropicContent?: Record<string, unknown>[];
 }

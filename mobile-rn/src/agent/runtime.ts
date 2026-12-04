@@ -708,6 +708,8 @@ async function runAgentLoop(input: LoopInput): Promise<LoopResult> {
       toolCalls: turn.toolCalls,
       ...(turn.reasoningContent !== undefined ? { reasoningContent: turn.reasoningContent } : {}),
       ...(turn.reasoningItems?.length ? { reasoningItems: turn.reasoningItems } : {}),
+      ...(turn.geminiParts?.length ? { geminiParts: turn.geminiParts } : {}),
+      ...(turn.anthropicContent?.length ? { anthropicContent: turn.anthropicContent } : {}),
     });
 
     if (turn.toolCalls.length === 0) {

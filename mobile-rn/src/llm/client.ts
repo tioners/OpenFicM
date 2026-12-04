@@ -7,6 +7,9 @@ import { getSetting } from "@/data/repositories";
 import type { AgentMessage, AgentToolCall, AgentToolDefinition, ModelTurn } from "./types";
 import { MAX_CONFIGURED_OUTPUT_TOKENS, normalizeMaxOutputTokens } from "./limits";
 import { buildResponsesRequestBody, parseResponsesTurn } from "./responses-api";
+import { geminiContents, parseGeminiParts } from "./gemini-history";
+import { anthropicMessages } from "./anthropic-history";
+import { openAiExtraContent } from "./tool-metadata";
 import { readSseStream, StreamFormatError, type StreamProtocol, type StreamReadResult } from "./sse";
 
 const CANCELLED_MESSAGE = "已取消本次请求";
@@ -88,17 +91,6 @@ function isRecord(value: unknown): value is Record<string, any> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function parseJsonObject(value: string): Record<string, unknown> {
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? parsed as Record<string, unknown>
-      : {};
-  } catch {
-    return {};
-  }
-}
-
 /**
  * 解析模型返回的工具参数字符串。
  *
@@ -124,23 +116,6 @@ const INVALID_TOOL_ARGUMENTS_MESSAGE = "模型返回的工具参数不是合法 
 /** 输出被上限截断时仍带着工具调用：参数多半不完整，执行它只会写入残缺内容或空转重试。 */
 function truncatedToolCallError(maxOutputTokens: number, reason: string): Error {
   return new Error(`模型在生成工具调用时用完了 ${maxOutputTokens} 个输出 Token（${reason}），本次工具参数不完整，已放弃执行以免写入残缺内容。思考型模型的推理过程也计入这个上限，请在“设置 → 模型与供应商”调高最大输出 Token 数后重试；改动较小时也可以让助手只做局部修改。`);
-}
-
-function openAiExtraContent(call: Record<string, any>): Record<string, unknown> | undefined {
-  const candidates = [call.extra_content, call.extraContent, call.provider_metadata, call.providerMetadata];
-  for (const candidate of candidates) {
-    if (!isRecord(candidate) || !Object.keys(candidate).length) continue;
-    if (isRecord(candidate.openAiExtraContent)) return candidate.openAiExtraContent;
-    if (typeof candidate.geminiThoughtSignature === "string" && candidate.geminiThoughtSignature.trim()) {
-      return { google: { thought_signature: candidate.geminiThoughtSignature } };
-    }
-    return candidate;
-  }
-  const signature = call.thought_signature ?? call.thoughtSignature;
-  if (typeof signature === "string" && signature.trim()) {
-    return { google: { thought_signature: signature } };
-  }
-  return undefined;
 }
 
 function errorDetail(data: Record<string, any>, text: string, statusText: string): string {
@@ -575,36 +550,6 @@ function toGeminiSchema(value: unknown): unknown {
   return output;
 }
 
-function geminiContents(messages: AgentMessage[]): Record<string, unknown>[] {
-  const contents: Record<string, unknown>[] = [];
-  for (const message of messages) {
-    if (message.role === "system") continue;
-    if (message.role === "tool") {
-      const part = { functionResponse: { name: message.toolName, response: parseJsonObject(message.content) } };
-      const previous = contents.at(-1);
-      if (previous?.role === "user" && Array.isArray(previous.parts)
-        && previous.parts.every((item) => isRecord(item) && "functionResponse" in item)) {
-        previous.parts.push(part);
-      } else {
-        contents.push({ role: "user", parts: [part] });
-      }
-      continue;
-    }
-    const parts: Record<string, unknown>[] = [];
-    if (message.content) parts.push({ text: message.content });
-    for (const call of message.toolCalls ?? []) {
-      parts.push({
-        functionCall: { name: call.name, args: call.arguments },
-        ...(call.providerMetadata?.geminiThoughtSignature
-          ? { thoughtSignature: call.providerMetadata.geminiThoughtSignature }
-          : {}),
-      });
-    }
-    if (parts.length) contents.push({ role: message.role === "assistant" ? "model" : "user", parts });
-  }
-  return contents;
-}
-
 async function callGemini(
   selection: ModelSelection,
   messages: AgentMessage[],
@@ -651,47 +596,11 @@ async function callGemini(
     const reason = data.promptFeedback?.blockReason ?? finishReason ?? "模型没有返回内容";
     throw new Error(`Gemini 请求未完成: ${reason}`);
   }
-  const toolCalls = parts.filter((part) => part.functionCall).map((part, index) => ({
-    id: `gemini-${Date.now()}-${index}`,
-    name: String(part.functionCall.name),
-    arguments: isRecord(part.functionCall.args) ? part.functionCall.args : {},
-    ...(typeof (part.thoughtSignature ?? part.thought_signature) === "string" ? {
-      providerMetadata: { geminiThoughtSignature: part.thoughtSignature ?? part.thought_signature },
-    } : {}),
-  }));
-  if (toolCalls.length && finishReason === "MAX_TOKENS") {
+  const turn = parseGeminiParts(parts);
+  if (turn.toolCalls.length && finishReason === "MAX_TOKENS") {
     throw truncatedToolCallError(maxOutputTokens, "finishReason=MAX_TOKENS");
   }
-  return {
-    content: parts.filter((part) => typeof part.text === "string").map((part) => part.text).join(""),
-    toolCalls,
-  };
-}
-
-function anthropicMessages(messages: AgentMessage[]): Record<string, unknown>[] {
-  const output: Record<string, any>[] = [];
-  for (const message of messages) {
-    if (message.role === "system") continue;
-    const role = message.role === "assistant" ? "assistant" : "user";
-    const blocks: Record<string, unknown>[] = [];
-    if (message.role === "tool") {
-      const result = parseJsonObject(message.content);
-      blocks.push({
-        type: "tool_result",
-        tool_use_id: message.toolCallId,
-        content: message.content,
-        ...(typeof result.error === "string" ? { is_error: true } : {}),
-      });
-    } else {
-      if (message.content) blocks.push({ type: "text", text: message.content });
-      for (const call of message.toolCalls ?? []) blocks.push({ type: "tool_use", id: call.id, name: call.name, input: call.arguments });
-    }
-    if (!blocks.length) continue;
-    const previous = output.at(-1);
-    if (previous?.role === role && Array.isArray(previous.content)) previous.content.push(...blocks);
-    else output.push({ role, content: blocks });
-  }
-  return output;
+  return turn;
 }
 
 async function callAnthropic(
@@ -736,7 +645,7 @@ async function callAnthropic(
   if (!content.trim() && !toolCalls.length && data.stop_reason === "max_tokens") {
     throw new Error(`模型在返回正文前就用完了 ${maxOutputTokens} 个输出 Token（stop_reason=max_tokens）。请在“设置 → 模型与供应商”调高最大输出 Token 数。`);
   }
-  return { content, toolCalls };
+  return { content, toolCalls, anthropicContent: blocks };
 }
 
 export interface ModelCallOptions {

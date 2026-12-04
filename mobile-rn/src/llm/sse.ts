@@ -1,3 +1,5 @@
+import { mergeToolMetadata } from "./tool-metadata";
+
 /**
  * 流式响应（Server-Sent Events）的解析与拼装。
  *
@@ -131,11 +133,16 @@ function openAiChatAccumulator(): StreamAccumulator {
         if (typeof part.function?.name === "string" && part.function.name) call.name = part.function.name;
         if (typeof part.function?.arguments === "string") call.arguments += part.function.arguments;
         else if (isRecord(part.function?.arguments)) call.arguments = JSON.stringify(part.function.arguments);
+        if (isRecord(part.function)) {
+          const metadataKeys = ["extra_content", "extraContent", "provider_metadata", "providerMetadata", "thought_signature", "thoughtSignature"];
+          const metadata = Object.fromEntries(metadataKeys.filter((key) => key in part.function).map((key) => [key, part.function[key]]));
+          if (Object.keys(metadata).length) call.extra = mergeToolMetadata(call.extra, { function: metadata });
+        }
         for (const key of ["extra_content", "extraContent", "provider_metadata", "providerMetadata"]) {
-          if (isRecord(part[key])) call.extra = { ...(call.extra ?? {}), [key]: part[key] };
+          if (isRecord(part[key])) call.extra = mergeToolMetadata(call.extra, { [key]: part[key] });
         }
         for (const key of ["thought_signature", "thoughtSignature"]) {
-          if (typeof part[key] === "string") call.extra = { ...(call.extra ?? {}), [key]: part[key] };
+          if (typeof part[key] === "string") call.extra = mergeToolMetadata(call.extra, { [key]: part[key] });
         }
       }
     },
@@ -143,8 +150,8 @@ function openAiChatAccumulator(): StreamAccumulator {
       const toolCalls = calls.filter(Boolean).map((call) => ({
         id: call.id,
         type: "function",
-        function: { name: call.name, arguments: call.arguments },
         ...(call.extra ?? {}),
+        function: { ...(isRecord(call.extra?.function) ? call.extra.function : {}), name: call.name, arguments: call.arguments },
       }));
       return {
         choices: [{
@@ -187,6 +194,10 @@ function anthropicAccumulator(): StreamAccumulator {
           block.text = `${typeof block.text === "string" ? block.text : ""}${data.delta.text}`;
         } else if (data.delta.type === "input_json_delta" && typeof data.delta.partial_json === "string") {
           partialJson.set(data.index, `${partialJson.get(data.index) ?? ""}${data.delta.partial_json}`);
+        } else if (data.delta.type === "thinking_delta" && typeof data.delta.thinking === "string") {
+          block.thinking = `${typeof block.thinking === "string" ? block.thinking : ""}${data.delta.thinking}`;
+        } else if (data.delta.type === "signature_delta" && typeof data.delta.signature === "string") {
+          block.signature = `${typeof block.signature === "string" ? block.signature : ""}${data.delta.signature}`;
         }
       } else if (type === "message_delta" && isRecord(data.delta)) {
         if (typeof data.delta.stop_reason === "string") stopReason = data.delta.stop_reason;
