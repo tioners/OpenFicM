@@ -86,7 +86,8 @@ export function encodeAgyPrompt(content: string): string {
 
 export function buildAgyProcessArguments(options: { model?: string; conversationId?: string; agent?: string } = {}): string[] {
   // 必须由原生 ProcessBuilder / exec argv 调用，禁止拼成 shell 命令。保留权限，不使用危险的全放行标志。
-  const args = ["--input-format", "stream-json", "--output-format", "stream-json", "--mode", "default"];
+  // --mode 的文档取值只有 accept-edits / auto / plan；default 模式改由 settings.json 的 agentMode: "" 固定。
+  const args = ["--input-format", "stream-json", "--output-format", "stream-json"];
   for (const [flag, value] of [["--model", options.model], ["--conversation", options.conversationId], ["--agent", options.agent]] as const) {
     if (value === undefined) continue;
     if (!value.trim() || value.startsWith("-") || /[\u0000\r\n]/.test(value)) throw new AgyProtocolError("AGY 启动参数无效");

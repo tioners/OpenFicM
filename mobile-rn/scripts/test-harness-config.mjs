@@ -51,11 +51,17 @@ test('GPT and unrelated Gemini providers are not constrained by the supplied ann
 });
 test('API-Key AGY profile uses official Gemini settings and distinct argv', () => {
   const profile = api.buildCliApiProfile('agy', gemini);
-  assert.deepEqual(JSON.parse(profile.settingsContent), { modelProvider: 'gemini' });
+  // --mode 没有 default 这个取值；default 模式按文档用空 agentMode 固定。
+  // headless 回答不了 Ask，不放行的 MCP 工具会被静默拒绝；只放行本应用的桥接服务。
+  assert.deepEqual(JSON.parse(profile.settingsContent), {
+    modelProvider: 'gemini',
+    agentMode: '',
+    permissions: { allow: ['mcp(openficm/*)'] },
+  });
   assert.equal(profile.settingsRelativePath, '.gemini/antigravity-cli/settings.json');
   assert.equal(profile.apiKeyEnvironmentName, 'GEMINI_API_KEY');
   assert.deepEqual(profile.publicEnvironment, { GOOGLE_GEMINI_BASE_URL: gemini.baseUrl });
-  assert.ok(profile.arguments.includes('gemini-4-neon'));
+  assert.deepEqual(profile.arguments, ['--input-format', 'stream-json', '--output-format', 'stream-json', '--model', 'gemini-4-neon']);
   assert.ok(!profile.arguments.includes('--dangerously-skip-permissions'));
 });
 test('AGY never silently interprets an OpenAI-compatible provider as Gemini', () => {

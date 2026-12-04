@@ -52,7 +52,14 @@ export function buildCliApiProfile(kernel: CliKernel, model: KernelModelProfile)
     return {
       kernel,
       settingsRelativePath: ".gemini/antigravity-cli/settings.json",
-      settingsContent: JSON.stringify({ modelProvider: "gemini" }, null, 2) + "\n",
+      settingsContent: JSON.stringify({
+        modelProvider: "gemini",
+        // 文档规定的固定 default 模式写法；--mode 的取值里没有 default。
+        agentMode: "",
+        // headless 无法回答 Ask，未放行的 MCP 工具会被静默拒绝。只放行本应用自己的桥接服务，
+        // 读写权限仍由应用的工具权限和作者确认决定。
+        permissions: { allow: ["mcp(openficm/*)"] },
+      }, null, 2) + "\n",
       arguments: buildAgyProcessArguments({ model: modelId }),
       apiKeyEnvironmentName: "GEMINI_API_KEY",
       publicEnvironment: { GOOGLE_GEMINI_BASE_URL: baseUrl },

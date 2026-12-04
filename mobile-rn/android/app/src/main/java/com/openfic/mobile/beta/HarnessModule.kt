@@ -227,18 +227,26 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
         val args = (0 until argsJson.length()).map { argsJson.getString(it) }
         if (kernel == "codex") require(args == listOf("app-server", "--listen", "stdio://"))
         else {
-          val prefix = listOf("--input-format", "stream-json", "--output-format", "stream-json", "--mode", "default")
-          require(args.take(6) == prefix && (args.size - 6) % 2 == 0 && args.size <= 12)
-          for (i in 6 until args.size step 2) { require(args[i] in listOf("--model", "--conversation", "--agent")); require(args[i+1].isNotBlank() && !args[i+1].startsWith("-") && !args[i+1].any { it.code < 32 }) }
+          val prefix = listOf("--input-format", "stream-json", "--output-format", "stream-json")
+          require(args.take(4) == prefix && (args.size - 4) % 2 == 0 && args.size <= 10)
+          for (i in 4 until args.size step 2) { require(args[i] in listOf("--model", "--conversation", "--agent")); require(args[i+1].isNotBlank() && !args[i+1].startsWith("-") && !args[i+1].any { it.code < 32 }) }
         }
         val token = java.util.UUID.randomUUID().toString() + java.util.UUID.randomUUID().toString()
         val tools = data.getJSONArray("tools"); require(tools.length() <= 100)
         mcp = HarnessMcpServer(token, tools) { callId, name, arguments -> emit(id, "tool", mapOf("callId" to callId, "name" to name, "argumentsJson" to arguments.toString())) }
         val settings = data.getString("settingsContent"); require(settings.length <= 262_144 && !settings.contains(key))
         if (kernel == "agy") {
-          require(JSONObject(settings).optString("modelProvider") == "gemini")
+          val agySettings = JSONObject(settings)
+          require(agySettings.optString("modelProvider") == "gemini")
+          // 放行规则只能覆盖本应用的桥接服务；AGY 自带工具保持 Ask，headless 下不会被自动执行。
+          val allow = agySettings.optJSONObject("permissions")?.optJSONArray("allow") ?: JSONArray()
+          for (i in 0 until allow.length()) require(Regex("mcp\\(openficm/(\\*|[a-zA-Z0-9_]+)\\)").matches(allow.getString(i))) { "AGY allow rules may only cover the openficm bridge" }
           writeInside(home, ".gemini/antigravity-cli/settings.json", settings)
-          val bridge = JSONObject().put("serverUrl", mcp.url).put("headers", JSONObject().put("Authorization", "Bearer $token")).put("timeoutSeconds", 600)
+          // AGY 默认懒加载 MCP 工具，模型要先读取工作区外的 schema 文件（default 模式下同样需要审批）。
+          // 全部设为 eager，直接注册为原生工具。
+          val eager = JSONObject()
+          for (i in 0 until tools.length()) eager.put(tools.getJSONObject(i).getString("name"), JSONObject().put("eager", true))
+          val bridge = JSONObject().put("serverUrl", mcp.url).put("headers", JSONObject().put("Authorization", "Bearer $token")).put("timeoutSeconds", 600).put("tools", eager)
           writeInside(home, ".gemini/config/mcp_config.json", JSONObject().put("mcpServers", JSONObject().put("openficm", bridge)).toString())
         } else {
           val bridge = "\n[mcp_servers.openficm]\nurl = ${JSONObject.quote(mcp.url)}\nbearer_token_env_var = \"OPENFICM_TOOL_BRIDGE_TOKEN\"\ndefault_tools_approval_mode = \"auto\"\n"
