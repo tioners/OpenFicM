@@ -25,19 +25,8 @@ export function isAssistantKernel(value: unknown): value is AssistantKernel {
   return value === "native" || value === "agy" || value === "codex";
 }
 
-/** 来源：用户提供的 AnyRouter 公告。仅匹配该服务的 Gemini，不推断其他供应商政策。 */
-export function requiresAnyRouterAgy(profile: Pick<KernelModelProfile, "baseUrl" | "modelId">): boolean {
-  let host: string;
-  try { host = new URL(profile.baseUrl).hostname.toLowerCase().replace(/\.$/, ""); } catch { return false; }
-  return (host === "anyrouter.top" || host.endsWith(".anyrouter.top"))
-    && /^gemini(?:$|[\s\d._-])/i.test(profile.modelId.trim());
-}
-
-/** 只校验，不自动换内核或转换协议；内核由用户明确选择。 */
+/** 只校验内核与接口协议是否匹配；不按供应商域名或模型限定内核，不自动换内核或转换协议，内核由用户明确选择。 */
 export function assertKernelCompatibility(kernel: AssistantKernel, profile: KernelModelProfile): void {
-  if (requiresAnyRouterAgy(profile) && kernel !== "agy") {
-    throw new KernelConfigurationError("按 AnyRouter 的 Gemini 使用公告，该模型必须使用真正的 AGY 内核，不能用内置助手或 Codex 直连；请选择 AGY，不会自动回退到其他内核");
-  }
   if (kernel === "agy" && profile.providerType !== "google-genai") {
     throw new KernelConfigurationError("AGY 的 API-Key 模式需要 Gemini 兼容接口。请配置供应商的 Gemini 接口地址；不能把 OpenAI Chat Completions 或 Responses 地址直接当作 AGY 接口");
   }

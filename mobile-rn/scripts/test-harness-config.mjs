@@ -26,28 +26,22 @@ const api = await import(moduleUrl(path.join(root, 'api-profile.ts')));
 const gpt = { providerType: 'openai-compatible', baseUrl: 'https://anyrouter.top/v1', apiMode: 'responses', modelId: 'gpt-6.1-sol' };
 const gemini = { providerType: 'google-genai', baseUrl: 'https://anyrouter.top', apiMode: 'chat-completions', modelId: 'gemini-4-neon' };
 
-// 供应商的规则按域名 + 模型识别，不把用户贴出的公告外推到其他服务或 GPT。
-test('AnyRouter Gemini requires AGY regardless of configured transport', () => {
-  for (const kernel of ['native', 'codex']) {
-    assert.throws(() => policy.assertKernelCompatibility(kernel, gemini), /必须使用真正的 AGY/);
-    assert.throws(() => policy.assertKernelCompatibility(kernel, { ...gemini, providerType: 'openai-compatible' }), /必须使用真正的 AGY/);
+// 内核由用户选择：不按供应商域名或模型强制内核，应用不替服务商执行使用公告。
+test('no provider host or model forces a kernel', () => {
+  for (const baseUrl of ['https://anyrouter.top', 'https://api.anyrouter.top/v1beta', 'https://generativelanguage.googleapis.com/v1beta', 'https://relay.example.org', 'not-a-url']) {
+    for (const modelId of ['gemini-4-neon', 'gemini-2.5-pro', 'gpt-6.1-sol', 'custom-model']) {
+      assert.doesNotThrow(() => policy.assertKernelCompatibility('native', { ...gemini, baseUrl, modelId }));
+    }
   }
   assert.doesNotThrow(() => policy.assertKernelCompatibility('agy', gemini));
-});
-test('service matching allows actual subdomains but not lookalike domains', () => {
-  for (const host of ['anyrouter.top', 'api.anyrouter.top', 'ANYROUTER.TOP.']) {
-    assert.equal(policy.requiresAnyRouterAgy({ ...gemini, baseUrl: `https://${host}/v1beta` }), true);
-  }
-  for (const host of ['anyrouter.top.example.org', 'notanyrouter.top', 'example.org']) {
-    assert.equal(policy.requiresAnyRouterAgy({ ...gemini, baseUrl: `https://${host}` }), false);
-  }
-  assert.equal(policy.requiresAnyRouterAgy({ ...gemini, baseUrl: 'not-a-url' }), false);
-});
-test('GPT and unrelated Gemini providers are not constrained by the supplied announcement', () => {
-  assert.doesNotThrow(() => policy.assertKernelCompatibility('native', gpt));
   assert.doesNotThrow(() => policy.assertKernelCompatibility('codex', gpt));
-  assert.doesNotThrow(() => policy.assertKernelCompatibility('native', { ...gemini, baseUrl: 'https://generativelanguage.googleapis.com/v1beta' }));
-  assert.equal(policy.requiresAnyRouterAgy({ ...gemini, modelId: 'not-gemini-4-neon' }), false);
+  // Gemini 模型名配 OpenAI Responses 接口时同样可以交给 Codex，由用户决定。
+  assert.doesNotThrow(() => policy.assertKernelCompatibility('codex', { ...gpt, baseUrl: 'https://api.anyrouter.top/v1', modelId: 'gemini-4-neon' }));
+  assert.equal('requiresAnyRouterAgy' in policy, false);
+});
+test('built-in assistant requests are not gated by the kernel policy', () => {
+  const client = fs.readFileSync(path.resolve(root, '../../llm/client.ts'), 'utf8');
+  assert.doesNotMatch(client, /assertKernelCompatibility|requires\w*Agy/);
 });
 test('API-Key AGY profile uses official Gemini settings and distinct argv', () => {
   const profile = api.buildCliApiProfile('agy', gemini);

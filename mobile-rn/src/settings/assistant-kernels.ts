@@ -7,7 +7,7 @@ import {
   type AssistantKernel,
 } from "@/agent/harness/kernel-policy";
 
-/** 按模型而不是供应商绑定：同一 AnyRouter 供应商下的 GPT/Gemini 可以选择不同内核。 */
+/** 按模型而不是供应商绑定：同一供应商下的不同模型可以选择不同内核。 */
 export async function getModelAssistantKernel(modelId: string): Promise<AssistantKernel> {
   return parseSavedKernel(await getSetting(kernelSettingKey(modelId)));
 }

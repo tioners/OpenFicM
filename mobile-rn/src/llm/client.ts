@@ -1,4 +1,3 @@
-import { assertKernelCompatibility } from "@/agent/harness/kernel-policy";
 import { fetch as streamingFetch } from "expo/fetch";
 
 import type { ModelSelection } from "@/types";
@@ -669,8 +668,6 @@ export async function callModel(
   tools: AgentToolDefinition[],
   options?: ModelCallOptions,
 ): Promise<ModelTurn> {
-  // AnyRouter Gemini 只能交给真实 AGY，不能通过旧 Agent/编辑器调用绕回普通 HTTP。
-  assertKernelCompatibility("native", { providerType: selection.provider.type, apiMode: selection.provider.apiMode, baseUrl: selection.provider.baseUrl, modelId: selection.model.modelId });
   const settings = await getConnectionRetrySettings();
   const resolved: ModelCallOptions = { ...options, stream: options?.stream ?? settings.streamResponses };
   if (selection.provider.type === "google-genai") return callGemini(selection, messages, tools, resolved);
