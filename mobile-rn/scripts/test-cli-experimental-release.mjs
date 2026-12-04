@@ -10,7 +10,7 @@ const gradle = read('../android/app/build.gradle');
 const source = ts.transpileModule(read('../src/settings/cli-experimental.ts'), {compilerOptions: {module: ts.ModuleKind.ESNext}}).outputText;
 const notice = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 test('experimental version is explicit and synchronized in all build inputs', () => {
-  assert.equal(pkg.version, '0.18.0-cli-beta.1');
+  assert.match(pkg.version, /^0\.18\.0-cli-beta\.\d+$/);
   assert.equal(lock.version, pkg.version);
   assert.equal(lock.packages[''].version, pkg.version);
   assert.equal(expo.version, pkg.version);
@@ -45,11 +45,12 @@ test('warning is displayed in the assistant and model/provider settings', () => 
   assert.ok(read('../src/components/cli-experimental-notice.tsx').includes('{CLI_EXPERIMENT_WARNING}'));
 });
 test('release notes and READMEs distinguish the experiment from the normal edition', () => {
-  const draft = read('../../docs/DUAL_KERNEL_BETA_RELEASE_DRAFT.md');
-  assert.ok(draft.includes(pkg.version));
-  assert.ok(draft.includes('非特殊情况不建议使用'));
-  assert.ok(draft.includes('不替代普通版'));
-  assert.doesNotMatch(draft, /anyrouter/i);
+  // 草稿只对应 beta.1；每个实验版本自己的公告在 docs/releases/<版本>.md。
+  const notes = read(`../../docs/releases/${pkg.version}.md`);
+  assert.ok(notes.includes(pkg.version));
+  assert.ok(notes.includes('非特殊情况不建议使用'));
+  assert.ok(notes.includes('不替代普通版'));
+  assert.doesNotMatch(notes, /anyrouter/i);
   assert.ok(read('../../README.md').includes('CLI 缝合实验版'));
   assert.ok(read('../../README_EN.md').includes('separate CLI-spliced experiment'));
 });
