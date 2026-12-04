@@ -1,6 +1,6 @@
 {
   "name": "openficm",
-  "version": "0.18.0-cli-beta.4",
+  "version": "0.18.0-cli-beta.5",
   "main": "index.ts",
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",
