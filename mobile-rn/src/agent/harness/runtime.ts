@@ -119,7 +119,7 @@ export async function runCliAgent(input: Input): Promise<AgentRunResult> {
     const scope = `${input.project.id}:${input.sessionId ?? "unsaved"}:${input.selection.model.id}`;
     const conversationKey = `assistant.cli.conversation.${input.kernel}.${encodeURIComponent(scope)}`;
     const savedConversation = input.sessionId ? await getSetting(conversationKey) : null;
-    const prompt = harnessUserPrompt(input.history, Boolean(savedConversation));
+    const prompt = harnessUserPrompt(input.history, Boolean(savedConversation), input.kernel);
     const files = buildHarnessWorkspace(input.project, agent, rules, skills);
     const items = new Map<string, { text: string; phase?: string }>();
     let activeTurnId = "";

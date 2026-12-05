@@ -136,3 +136,41 @@ test('unknown or disabled CLI skills cannot be activated through the MCP bridge'
  const f=fixture();f.finishAfterTool=true;f.onPrompt=async()=>f.emit({type:'tool',callId:'skill-call',name:'activate_skill',argumentsJson:'{"skill_name":"not-enabled"}'});
  await runCliAgent(input());assert.equal(f.executions.length,0);assert.equal(f.toolResults[0].isError,true);assert.match(f.toolResults[0].text,/已启用列表/);
 });
+
+// 切回 CLI 内核时，补上它上次应答之后由其他内核处理的几轮；应答靠消息上的 agentTrace.primaryAgentId 认出。
+const turn=(id,role,content,metadata=null)=>({id,role,content,metadata});
+const answeredBy=(kernel,status='completed')=>({agentTrace:{primaryAgentId:kernel},taskStatus:status});
+const sentPrompt=(f,kernel)=>kernel==='agy'?f.writes[0].message.content:f.writes.find(x=>x.method==='turn/start').params.input[0].text;
+test('a resumed CLI conversation receives the turns other kernels handled in between',async()=>{
+ const f=fixture();await runCliAgent(input());f.writes=[];
+ await runCliAgent(input('agy',{history:[turn('u1','user','first'),turn('a1','assistant','agy answer',answeredBy('agy')),turn('u2','user','换个内核问的'),turn('a2','assistant','native answer',answeredBy('writer')),turn('u3','user','接着刚才的写')]}));
+ const prompt=sentPrompt(f,'agy');assert.ok(f.start.arguments.includes('--conversation'));
+ assert.match(prompt,/上次应答之后新增的对话/);assert.match(prompt,/换个内核问的/);assert.match(prompt,/native answer/);
+ assert.ok(!prompt.includes('agy answer')&&!prompt.includes('first'));assert.ok(prompt.endsWith('当前用户请求：\n接着刚才的写'));
+});
+test('nothing new since the last answer means only the latest message is sent',async()=>{
+ const f=fixture();await runCliAgent(input());f.writes=[];
+ await runCliAgent(input('agy',{history:[turn('u1','user','first'),turn('a1','assistant','agy answer',answeredBy('agy')),turn('u2','user','继续')]}));
+ assert.equal(sentPrompt(f,'agy'),'继续');
+});
+test('a turn the CLI never answered is resent as context',async()=>{
+ const f=fixture();await runCliAgent(input());f.writes=[];
+ await runCliAgent(input('agy',{history:[turn('u1','user','first'),turn('a1','assistant','agy answer',answeredBy('agy')),turn('u2','user','上一次失败的那条'),turn('a2','assistant','失败正文',answeredBy('agy','failed')),turn('u3','user','再试一次')]}));
+ const prompt=sentPrompt(f,'agy');assert.match(prompt,/上一次失败的那条/);assert.ok(!prompt.includes('失败正文'));assert.ok(prompt.endsWith('再试一次'));
+});
+test('Codex catch-up is delivered through turn/start on the resumed thread',async()=>{
+ const f=fixture('codex');await runCliAgent(input('codex'));f.writes=[];
+ await runCliAgent(input('codex',{history:[turn('u1','user','first'),turn('a1','assistant','codex answer',answeredBy('codex')),turn('u2','user','别的内核处理的'),turn('u3','user','继续')]}));
+ assert.equal(f.writes.find(x=>x.method==='thread/resume').params.threadId,'thread-1');assert.match(sentPrompt(f,'codex'),/别的内核处理的/);
+});
+test('oversized catch-up fails instead of truncating the missed turns',async()=>{
+ const f=fixture();await runCliAgent(input());f.writes=[];
+ await assert.rejects(runCliAgent(input('agy',{history:[turn('u1','user','first'),turn('a1','assistant','agy answer',answeredBy('agy')),turn('u2','user','x'.repeat(160_001)),turn('u3','user','继续')]})),/超过 CLI 补发上限/);
+ // 超限在启动 CLI 进程之前就报错，不会再起一个进程。
+ assert.equal(f.stops.length,1);assert.equal(f.writes.length,0);
+});
+test('first migration carries messages after the latest user message, such as an execution record',async()=>{
+ const f=fixture();
+ await runCliAgent(input('agy',{history:[turn('u1','user','之前'),turn('a1','assistant','old answer'),turn('u2','user','重试'),turn('execution-record-x','assistant','已创建第 1 章')]}));
+ const prompt=f.writes[0].message.content;assert.match(prompt,/已创建第 1 章/);assert.match(prompt,/old answer/);assert.ok(prompt.endsWith('当前用户请求：\n重试'));
+});
