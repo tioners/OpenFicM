@@ -5,6 +5,7 @@ import { getSetting, setSetting } from "@/data/repositories";
 import { listAttachments, listSearchProviders } from "@/data/workspace-repositories";
 import { createId } from "@/lib/id";
 import { getConnectionRetrySettings } from "@/llm/client";
+import { classifyTransientModelError } from "@/llm/transient-errors";
 import type { AgentToolDefinition } from "@/llm/types";
 import { getAgentDefinitions, getAgentRules, getAgentSkills, getToolPermissions } from "@/settings/config";
 import type { AgentClarificationQuestion, AgentRunTrace, AgentTraceEvent } from "@/types";
@@ -15,9 +16,10 @@ import { getHarnessStatuses, returnHarnessTool, startHarness, stopHarness, subsc
 import { CodexRpcPeer, codexBookBridgeApproval, codexFinalText, createJsonLineDecoder, isRecord } from "./protocol-client";
 import { buildHarnessWorkspace, enabledHarnessSkills, harnessUserPrompt } from "./workspace";
 
-type Input = Parameters<typeof runAgent>[0] & { kernel: CliKernel };
+type Input = Parameters<typeof runAgent>[0] & { kernel: CliKernel; resendAttempt?: number };
 export class HarnessRunError extends Error {
-  constructor(message: string, readonly trace: AgentRunTrace) { super(message); this.name = "HarnessRunError"; }
+  /** 上游瞬时故障的种类；本轮已有模型输出、调用过工具，或错误与上游无关时为 null。 */
+  constructor(message: string, readonly trace: AgentRunTrace, readonly transient: "server" | "rate-limit" | null = null) { super(message); this.name = "HarnessRunError"; }
 }
 const ASK_USER_TOOL: AgentToolDefinition = {
   name: "ask_user", description: "向作者询问创作方向或澄清当前需求",
@@ -27,12 +29,52 @@ function cancelled(signal?: AbortSignal): void { if (signal?.aborted) throw new 
 function text(value: unknown): string { return typeof value === "string" ? value : ""; }
 function traceText(value: unknown): string { return JSON.stringify(value).slice(0, 700); }
 
+/** 上游渠道瞬时不可用时通常几百毫秒内就失败，短间隔重发即可；限流要等窗口恢复，等得久一些。 */
+const RESEND_DELAY_MS = [500, 1_000, 2_000];
+const RATE_LIMIT_RESEND_DELAY_MS = [5_000, 10_000, 20_000];
+
+function resendDelay(kind: "server" | "rate-limit", attempt: number): number {
+  const table = kind === "rate-limit" ? RATE_LIMIT_RESEND_DELAY_MS : RESEND_DELAY_MS;
+  return table[Math.min(attempt - 1, table.length - 1)];
+}
+
+function attemptLimit(value: number | undefined): number {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed >= 1 ? parsed : 1;
+}
+
+function waitForResend(milliseconds: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(new Error("已取消本次任务")); return; }
+    const onAbort = () => { clearTimeout(timer); reject(new Error("已取消本次任务")); };
+    const timer = setTimeout(() => { signal?.removeEventListener("abort", onAbort); resolve(); }, milliseconds);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
+ * 上游瞬时故障时整轮重发，次数取"连接"设置。runCliAgent 只在本轮没有任何模型输出、也没有调用过工具时
+ * 才把错误标成瞬时，所以重发不会重复写入作品；一旦开始输出或用过工具，就原样报错。
+ */
+export async function runCliAgentWithRetry(input: Input): Promise<AgentRunResult> {
+  const retry = await getConnectionRetrySettings();
+  for (let attempt = 1; ; attempt += 1) {
+    try { return await runCliAgent(attempt === 1 ? input : { ...input, resendAttempt: attempt }); }
+    catch (error) {
+      if (!(error instanceof HarnessRunError) || !error.transient) throw error;
+      const limit = attemptLimit(error.transient === "rate-limit" ? retry.maxRateLimitAttempts : retry.maxServerErrorAttempts);
+      if (attempt >= limit) throw error;
+      await waitForResend(resendDelay(error.transient, attempt), input.signal);
+    }
+  }
+}
+
 export async function runCliAgent(input: Input): Promise<AgentRunResult> {
   cancelled(input.signal);
   const runId = createId();
   const agentName = input.kernel === "agy" ? "AGY 创作助手" : "Codex 创作助手";
   const rootId = createId();
-  const trace: AgentRunTrace = { version: 1, id: runId, status: "running", primaryAgentId: input.kernel, primaryAgentName: agentName, collaborationRequired: false, startedAt: new Date().toISOString(), events: [{ id: rootId, kind: "agent", status: "running", title: agentName, agentName, detail: "检查手机本地 CLI", startedAt: new Date().toISOString() }] };
+  const trace: AgentRunTrace = { version: 1, id: runId, status: "running", primaryAgentId: input.kernel, primaryAgentName: agentName, collaborationRequired: false, startedAt: new Date().toISOString(), events: [{ id: rootId, kind: "agent", status: "running", title: agentName, agentName, detail: input.resendAttempt ? `上一次请求遇到上游瞬时错误，自动重发（第 ${input.resendAttempt} 次尝试）` : "检查手机本地 CLI", startedAt: new Date().toISOString() }] };
   const safeText = (value: string) => input.selection.apiKey ? value.split(input.selection.apiKey).join("[redacted]") : value;
   const safeTraceText = (value: unknown) => safeText(traceText(value));
   const publish = () => input.onTrace?.({ ...trace, events: trace.events.map(event => ({ ...event })) });
@@ -54,6 +96,9 @@ export async function runCliAgent(input: Input): Promise<AgentRunResult> {
   const abort = () => fail(new Error("已取消本次任务"));
   input.signal?.addEventListener("abort", abort, { once: true });
   let diagnostic = "";
+  // 本轮是否已有模型输出、是否调用过工具：两者都没有时，上游瞬时故障才能安全地整轮重发。
+  let producedOutput = false;
+  let usedTools = false;
   try {
     const statuses = await getHarnessStatuses();
     assertKernelAvailable(input.kernel, statuses);
@@ -74,6 +119,7 @@ export async function runCliAgent(input: Input): Promise<AgentRunResult> {
     const allowed = new Set(tools.map(tool => tool.name));
     let toolCount = 0;
     const executeTool = async (name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
+      usedTools = true;
       cancelled(input.signal);
       if (completed) throw new Error("CLI 任务已结束");
       if (!allowed.has(name)) throw new Error("工具不在当前创作助手白名单中");
@@ -135,10 +181,11 @@ export async function runCliAgent(input: Input): Promise<AgentRunResult> {
         if (params.threadId && threadId && params.threadId !== threadId) return;
         if (method === "item/agentMessage/delta") {
           const id = text(params.itemId); const old = items.get(id) ?? { text: "" };
-          old.text += text(params.delta); items.set(id, old); update(rootId, { detail: safeText(old.text.slice(-500)) });
+          old.text += text(params.delta); items.set(id, old); if (old.text) producedOutput = true; update(rootId, { detail: safeText(old.text.slice(-500)) });
         }
         if (method === "item/completed" && isRecord(params.item) && params.item.type === "agentMessage") {
           items.set(text(params.item.id), { text: text(params.item.text), phase: text(params.item.phase) });
+          if (text(params.item.text)) producedOutput = true;
         }
         if (method === "turn/completed" && isRecord(params.turn)) {
           const id = text(params.turn.id); completedTurns.set(id, params.turn);
@@ -172,7 +219,7 @@ export async function runCliAgent(input: Input): Promise<AgentRunResult> {
     const codexDecoder = createJsonLineDecoder(value => peer?.receive(value));
     const agyDecoder = createAgyLineDecoder(event => {
       if (event.kind === "init") conversationId = event.conversationId;
-      else if (event.kind === "step" && event.stepType === "agent_response") update(rootId, { detail: safeText(event.textDelta.slice(-500)) });
+      else if (event.kind === "step" && event.stepType === "agent_response") { if (event.textDelta) producedOutput = true; update(rootId, { detail: safeText(event.textDelta.slice(-500)) }); }
       else if (event.kind === "result") {
         conversationId = event.conversationId || conversationId;
         const status = classifyAgyResult(event.status);
@@ -232,7 +279,8 @@ export async function runCliAgent(input: Input): Promise<AgentRunResult> {
   } catch (error) {
     const message = safeText(error instanceof Error ? error.message : "手机 CLI 运行失败");
     trace.status = "error"; trace.completedAt = new Date().toISOString(); update(rootId, { status: "error", detail: message, completedAt: trace.completedAt });
-    throw new HarnessRunError(message, { ...trace, events: trace.events.map(event => ({ ...event })) });
+    const transient = producedOutput || usedTools ? null : classifyTransientModelError(message);
+    throw new HarnessRunError(message, { ...trace, events: trace.events.map(event => ({ ...event })) }, transient);
   } finally {
     if (timer) clearTimeout(timer);
     input.signal?.removeEventListener("abort", abort);

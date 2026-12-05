@@ -1,6 +1,6 @@
 import { getModelAssistantKernel } from "@/settings/assistant-kernels";
 import { assertKernelCompatibility } from "./harness/kernel-policy";
-import { HarnessRunError, runCliAgent } from "./harness/runtime";
+import { HarnessRunError, runCliAgentWithRetry } from "./harness/runtime";
 import { callModel } from "@/llm/client";
 import type { AgentMessage, AgentToolCall, AgentToolDefinition } from "@/llm/types";
 import { createId } from "@/lib/id";
@@ -910,7 +910,7 @@ export async function runAgent(input: {
   const kernel = await getModelAssistantKernel(input.selection.model.id);
   assertKernelCompatibility(kernel, { providerType: input.selection.provider.type, apiMode: input.selection.provider.apiMode, baseUrl: input.selection.provider.baseUrl, modelId: input.selection.model.modelId });
   if (kernel !== "native") {
-    try { return await runCliAgent({ ...input, kernel }); }
+    try { return await runCliAgentWithRetry({ ...input, kernel }); }
     catch (error) { if (error instanceof HarnessRunError) throw new AgentRunError(error.message, error.trace); throw error; }
   }
   const consistencyKey = `agent.pendingConsistency.${input.project.id}`;

@@ -148,6 +148,10 @@ function humanizeAgentError(error: unknown): { message: string; detail: string }
   if (/\bhttp\s*429\b|\b429\s*:/.test(normalized)) {
     return { message: "供应商暂时限流（429），请稍后重试或更换模型", detail };
   }
+  // 中转站的上游渠道全部失败：三个内核都会原样带回这段文字，它不是用户的配置问题。
+  if (/get_channel_failed|重试渠道均失败/.test(detail) && !detail.startsWith("供应商的上游渠道暂时不可用")) {
+    return { message: "供应商的上游渠道暂时不可用，这不是你的配置问题；稍后重试即可，持续出现说明该中转站当前负载过高", detail };
+  }
   return { message: detail, detail };
 }
 

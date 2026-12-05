@@ -11,11 +11,11 @@ const stub = {
   '@/data/repositories': `export async function getSetting(key){return globalThis.__fixture.settings.get(key)??null} export async function setSetting(key,value){globalThis.__fixture.settings.set(key,value)}`,
   '@/data/workspace-repositories': `export async function listAttachments(){return []} export async function listSearchProviders(){return []}`,
   '@/lib/id': `let id=0;export function createId(){return 'test-id-'+(++id)}`,
-  '@/llm/client': `export async function getConnectionRetrySettings(){return {requestTimeoutMs:1000}}`,
+  '@/llm/client': `export async function getConnectionRetrySettings(){const f=globalThis.__fixture;return {requestTimeoutMs:1000,maxServerErrorAttempts:f.maxServerErrorAttempts??2,maxRateLimitAttempts:f.maxRateLimitAttempts??3}}`,
   '@/settings/config': `export async function getAgentDefinitions(){return [{id:'writer',name:'writer',kind:'primary',enabled:true,toolNames:[],skillIds:[],systemPrompt:'write novels'}]} export async function getAgentRules(){return []} export async function getAgentSkills(){return [{id:'oh-story',name:'oh-story',description:'creative writing',instructions:'read and write with book tools',enabled:true}]} export async function getToolPermissions(){return {read_chapter:'allow',edit_chapter:'ask',ask_user:'allow',activate_skill:'allow'}}`,
 };
 const nativePath=path.join(root,'agent/harness/native-bridge.ts');
-const nativeMock=`export async function getHarnessStatuses(){return globalThis.__fixture.statuses} export function subscribeHarness(id,listener){const f=globalThis.__fixture;f.listener=listener;return ()=>{f.listener=null}} export async function startHarness(options){const f=globalThis.__fixture;f.start=options;if(options.kernel==='agy')f.emit({type:'stdout',data:JSON.stringify({event:'init',conversation_id:'agy-conversation',init:{}})+'\\n'});return {runId:options.runId,cwd:'/private/book'}} export async function writeHarness(id,text){return globalThis.__fixture.write(text)} export async function returnHarnessTool(id,callId,text,isError){const f=globalThis.__fixture;f.toolResults.push({callId,text,isError});if(f.finishAfterTool)f.finish()} export async function stopHarness(id){globalThis.__fixture.stops.push(id)}`;
+const nativeMock=`export async function getHarnessStatuses(){return globalThis.__fixture.statuses} export function subscribeHarness(id,listener){const f=globalThis.__fixture;f.listener=listener;return ()=>{f.listener=null}} export async function startHarness(options){const f=globalThis.__fixture;f.start=options;f.starts++;f.startList.push(options);if(options.kernel==='agy')f.emit({type:'stdout',data:JSON.stringify({event:'init',conversation_id:'agy-conversation',init:{}})+'\\n'});return {runId:options.runId,cwd:'/private/book'}} export async function writeHarness(id,text){return globalThis.__fixture.write(text)} export async function returnHarnessTool(id,callId,text,isError){const f=globalThis.__fixture;f.toolResults.push({callId,text,isError});if(f.finishAfterTool)f.finish()} export async function stopHarness(id){globalThis.__fixture.stops.push(id)}`;
 const cache = new Map();
 function loadUrl(file){
  const absolute=path.resolve(file);if(absolute===nativePath)return encode(nativeMock);if(cache.has(absolute))return cache.get(absolute);
@@ -27,10 +27,11 @@ function loadUrl(file){
  });
  const url=encode(js);cache.set(absolute,url);return url;
 }
-const {runCliAgent,HarnessRunError}=await import(loadUrl(path.join(root,'agent/harness/runtime.ts')));
+const {runCliAgent,runCliAgentWithRetry,HarnessRunError}=await import(loadUrl(path.join(root,'agent/harness/runtime.ts')));
+const {classifyTransientModelError}=await import(loadUrl(path.join(root,'llm/transient-errors.ts')));
 const {CodexRpcPeer,createJsonLineDecoder,codexFinalText}=await import(loadUrl(path.join(root,'agent/harness/protocol-client.ts')));
 function fixture(kernel='agy'){
- const f={kernel,statuses:{agy:{available:true,installed:true},codex:{available:true,installed:true}},settings:new Map(),executions:[],toolResults:[],stops:[],writes:[],start:null,listener:null,finishAfterTool:false};
+ const f={kernel,statuses:{agy:{available:true,installed:true},codex:{available:true,installed:true}},settings:new Map(),executions:[],toolResults:[],stops:[],writes:[],start:null,starts:0,startList:[],listener:null,finishAfterTool:false};
  f.emit=e=>f.listener?.({runId:f.start?.runId,...e});
  f.stdout=o=>f.emit({type:'stdout',data:JSON.stringify(o)+'\n'});
  f.finish=()=>kernel==='agy'?f.stdout({event:'result',result:{conversation_id:'agy-conversation',status:'SUCCESS',response:'创作完成'}}):f.stdout({method:'turn/completed',params:{threadId:'thread-1',turn:{id:'turn-1',status:'completed',items:[{type:'agentMessage',id:'a1',phase:'final_answer',text:'创作完成'}]}}});
@@ -173,4 +174,55 @@ test('first migration carries messages after the latest user message, such as an
  const f=fixture();
  await runCliAgent(input('agy',{history:[turn('u1','user','之前'),turn('a1','assistant','old answer'),turn('u2','user','重试'),turn('execution-record-x','assistant','已创建第 1 章')]}));
  const prompt=f.writes[0].message.content;assert.match(prompt,/已创建第 1 章/);assert.match(prompt,/old answer/);assert.ok(prompt.endsWith('当前用户请求：\n重试'));
+});
+
+// 上游瞬时故障的整轮重发：只有本轮既没有模型输出、也没有调用过工具时才重发，次数取"连接"设置。
+const upstreamFailure='Upstream HTTP 502: {"error":{"message":"未检测到会话亲和，请求来自vertex，重试渠道均失败（共 1 次尝试）: bad response status code 502","type":"new_api_error","param":"","code":"get_channel_failed"}}';
+const failFirstPrompt=f=>{let prompts=0;f.onPrompt=async()=>{if(++prompts===1)f.stdout({event:'result',result:{status:'ERROR',error:upstreamFailure}});else f.finish();};};
+test('transient upstream errors are recognised from their wording alone',()=>{
+ assert.equal(classifyTransientModelError(upstreamFailure),'server');
+ assert.equal(classifyTransientModelError('unexpected status 503 Service Unavailable: upstream connect error'),'server');
+ assert.equal(classifyTransientModelError('unexpected status 429 Too Many Requests'),'rate-limit');
+ assert.equal(classifyTransientModelError('{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Rate limit exceeded"}}'),'rate-limit');
+ assert.equal(classifyTransientModelError('status code 502: bad gateway'),'server');
+ for(const message of ['HTTP 400: invalid tool schema','You exceeded your current quota, please check your plan and billing details','手机 AGY 进程提前退出（1）','AGY 需要当前 headless 模式不能提供的授权','max_tokens must be at most 500','this model is unavailable for your plan']) assert.equal(classifyTransientModelError(message),null,message);
+});
+test('a transient upstream failure before any output resends the turn',async()=>{
+ const f=fixture();failFirstPrompt(f);const traces=[];
+ const result=await runCliAgentWithRetry(input('agy',{onTrace:t=>traces.push(t)}));
+ assert.equal(result.content,'创作完成');assert.equal(result.trace.status,'completed');assert.equal(f.starts,2);assert.equal(f.stops.length,2);
+ assert.ok(traces.some(t=>t.events[0].detail.includes('自动重发')));assert.ok(!JSON.stringify(traces).includes('FAKE_TEST_KEY'));
+});
+test('the failed attempt leaves no conversation behind, so the resend starts clean',async()=>{
+ const f=fixture();failFirstPrompt(f);
+ await runCliAgentWithRetry(input());
+ assert.equal(f.starts,2);assert.ok(!f.startList[1].arguments.includes('--conversation'));
+});
+test('no resend once the model has started writing',async()=>{
+ const f=fixture();f.onPrompt=async()=>{f.stdout({event:'step_update',step_update:{step_type:'agent_response',text_delta:'写到一半'}});f.stdout({event:'result',result:{status:'ERROR',error:upstreamFailure}})};
+ await assert.rejects(runCliAgentWithRetry(input()),e=>e instanceof HarnessRunError&&e.message===upstreamFailure&&e.transient===null);assert.equal(f.starts,1);
+});
+test('no resend after a tool call, so book writes are never repeated',async()=>{
+ const f=fixture();f.onPrompt=async()=>{await f.emit({type:'tool',callId:'call-1',name:'read_chapter',argumentsJson:'{"chapter_id":"c1"}'});f.stdout({event:'result',result:{status:'ERROR',error:upstreamFailure}})};
+ await assert.rejects(runCliAgentWithRetry(input()),e=>e instanceof HarnessRunError&&e.transient===null);assert.equal(f.starts,1);assert.equal(f.executions.length,1);
+});
+test('resends stop at the configured attempt limit and surface the upstream error',async()=>{
+ const f=fixture();f.maxServerErrorAttempts=3;f.onPrompt=async()=>f.stdout({event:'result',result:{status:'ERROR',error:upstreamFailure}});
+ await assert.rejects(runCliAgentWithRetry(input()),e=>e instanceof HarnessRunError&&e.transient==='server'&&e.message.includes('get_channel_failed'));
+ assert.equal(f.starts,3);assert.equal(f.stops.length,3);
+});
+test('cancelling during the resend wait stops without a second attempt',async()=>{
+ const f=fixture();const controller=new AbortController();f.onPrompt=async()=>f.stdout({event:'result',result:{status:'ERROR',error:upstreamFailure}});
+ const run=runCliAgentWithRetry(input('agy',{signal:controller.signal}));
+ await new Promise(resolve=>setTimeout(resolve,30));controller.abort();
+ await assert.rejects(run,/已取消/);assert.equal(f.starts,1);
+});
+test('failures that are not transient upstream errors are not resent',async()=>{
+ const f=fixture();f.onPrompt=async()=>f.stdout({event:'result',result:{status:'WAITING',response:''}});
+ await assert.rejects(runCliAgentWithRetry(input()),/headless/);assert.equal(f.starts,1);
+});
+test('Codex upstream failures are resent on a fresh thread',async()=>{
+ const f=fixture('codex');let turns=0;f.onTurn=async()=>{if(++turns===1)f.stdout({method:'error',params:{error:{message:'unexpected status 502 Bad Gateway: upstream connect error'},willRetry:false}});else f.finish()};
+ const result=await runCliAgentWithRetry(input('codex'));
+ assert.equal(result.content,'创作完成');assert.equal(f.starts,2);assert.equal(f.writes.filter(x=>x.method==='thread/start').length,2);assert.equal(f.writes.filter(x=>x.method==='thread/resume').length,0);
 });

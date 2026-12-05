@@ -9,6 +9,7 @@ import { buildResponsesRequestBody, parseResponsesTurn } from "./responses-api";
 import { geminiContents, parseGeminiParts } from "./gemini-history";
 import { anthropicMessages } from "./anthropic-history";
 import { openAiExtraContent } from "./tool-metadata";
+import { QUOTA_EXHAUSTED_PATTERN, TRANSIENT_CHANNEL_PATTERN } from "./transient-errors";
 import { readSseStream, StreamFormatError, type StreamProtocol, type StreamReadResult } from "./sse";
 
 const CANCELLED_MESSAGE = "已取消本次请求";
@@ -25,17 +26,6 @@ const DEFAULT_MAX_RATE_LIMIT_ATTEMPTS = 3;
 const RATE_LIMIT_BASE_DELAY_MS = 5_000;
 const RATE_LIMIT_MAX_DELAY_MS = 30_000;
 const RETRYABLE_STATUS_CODES = new Set([408, 429, 500, 502, 503, 504]);
-// 额度/余额类 429 与限流不同：等多久都不会恢复，重试只是浪费时间和请求数。
-const QUOTA_EXHAUSTED_PATTERN = /(quota|insufficient|billing|balance|credit|额度|余额|欠费|配额)/i;
-/**
- * 中转站的"渠道不可用"错误：请求已通过鉴权，但上游渠道全部失败。
- *
- * new-api 在上游 CPU 过载或渠道故障时返回 400 + code=get_channel_failed，
- * 消息形如"重试渠道均失败（共 3 次尝试）: system cpu overloaded (current: 93.3%)"。
- * 这类错误是瞬时的：同一请求稍后重发通常能命中空闲渠道，因此按可重试处理，
- * 而不是让用户等到超时才看到失败。
- */
-const TRANSIENT_CHANNEL_PATTERN = /(get_channel_failed|channel\s*not\s*available|cpu\s*overload|重试渠道均失败|渠道.*失败|overloaded)/i;
 
 
 export interface ConnectionRetrySettings {
