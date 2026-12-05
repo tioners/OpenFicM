@@ -2,7 +2,7 @@
   "expo": {
     "name": "OpenFicM CLI 实验版",
     "slug": "openficm-cli",
-    "version": "0.18.0-cli-beta.7",
+    "version": "0.18.0-cli-beta.8",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -11,7 +11,7 @@
     },
     "android": {
       "package": "com.openfic.mobile.beta.cli",
-      "versionCode": 8,
+      "versionCode": 9,
       "softwareKeyboardLayoutMode": "resize",
       "blockedPermissions": [
         "android.permission.REQUEST_INSTALL_PACKAGES",
