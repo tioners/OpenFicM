@@ -326,6 +326,18 @@ export interface StreamReadResult {
 
 const RETRYABLE_STREAM_ERROR_PATTERN = /(rate.?limit|too many requests|overloaded|unavailable|429|限流|繁忙|过载)/i;
 const MAX_RAW_FALLBACK_CHARACTERS = 2_000_000;
+/** OpenAI Chat 收到 finish_reason 后等待 [DONE] / usage 尾块的宽限时间；部分中转站漏发 [DONE] 且保活连接，避免白等整段请求超时。 */
+const DEFAULT_CHAT_POST_FINISH_GRACE_MS = 3_000;
+const GRACE_EXPIRED = Symbol("grace-expired");
+
+function hasChatFinishReason(event: SseEvent, protocol: StreamProtocol): boolean {
+  if (protocol !== "openai-chat") return false;
+  const data = parseData(event.data);
+  if (!data) return false;
+  const choice = isRecord(data.choices?.[0]) ? data.choices[0] : null;
+  return Boolean(choice && typeof choice.finish_reason === "string" && choice.finish_reason);
+}
+
 /** 模型层的完成事件与 HTTP 连接关闭不是一回事：中转站可能在完成后仍保持 SSE 连接。 */
 function isTerminalStreamEvent(event: SseEvent, protocol: StreamProtocol): boolean {
   if ((protocol === "openai-chat" || protocol === "openai-responses") && event.data.trim() === "[DONE]") {
@@ -359,23 +371,52 @@ export async function readSseStream(
   body: ReadableStream<Uint8Array>,
   protocol: StreamProtocol,
   onChunk?: () => void,
+  postFinishGraceMs = DEFAULT_CHAT_POST_FINISH_GRACE_MS,
 ): Promise<StreamReadResult> {
   const accumulator = createStreamAccumulator(protocol);
   let events = 0;
   let raw = "";
   let terminal = false;
+  let chatFinished = false;
+  let graceTimer: ReturnType<typeof setTimeout> | undefined;
   const parser = createSseParser((event) => {
     if (terminal) return;
     events += 1;
     // 先拼入最后一帧的正文、工具参数或错误详情，再结束读取。
     accumulator.push(event);
+    if (hasChatFinishReason(event, protocol)) chatFinished = true;
     terminal = isTerminalStreamEvent(event, protocol);
   });
   const decoder = new TextDecoder();
   const reader = body.getReader();
   try {
     while (!terminal) {
-      const { done, value } = await reader.read();
+      let chunk: ReadableStreamReadResult<Uint8Array> | typeof GRACE_EXPIRED;
+      if (chatFinished && postFinishGraceMs > 0) {
+        chunk = await new Promise<ReadableStreamReadResult<Uint8Array> | typeof GRACE_EXPIRED>((resolve, reject) => {
+          graceTimer = setTimeout(() => {
+            graceTimer = undefined;
+            resolve(GRACE_EXPIRED);
+          }, postFinishGraceMs);
+          reader.read().then(
+            (result) => {
+              if (graceTimer) { clearTimeout(graceTimer); graceTimer = undefined; }
+              resolve(result);
+            },
+            (error) => {
+              if (graceTimer) { clearTimeout(graceTimer); graceTimer = undefined; }
+              reject(error);
+            },
+          );
+        });
+      } else {
+        chunk = await reader.read();
+      }
+      if (chunk === GRACE_EXPIRED) {
+        terminal = true;
+        break;
+      }
+      const { done, value } = chunk;
       if (done) break;
       onChunk?.();
       const text = decoder.decode(value, { stream: true });
@@ -389,6 +430,10 @@ export async function readSseStream(
     }
     parser.flush();
   } finally {
+    if (graceTimer) {
+      clearTimeout(graceTimer);
+      graceTimer = undefined;
+    }
     if (terminal) {
       // 不再等待服务器 EOF，并释放连接。取消可能失败或一直不 resolve；不能因此丢掉已完成的回复。
       try {

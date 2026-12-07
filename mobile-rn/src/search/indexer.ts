@@ -43,6 +43,17 @@ export interface IndexSummary {
   sourceCount: number;
   indexedSources: number;
   chunkCount: number;
+  /** 受检索预算限制提前停止增量索引时为 true。 */
+  partial?: boolean;
+}
+
+/** 助手检索前允许同步增量索引的上限：避免写入或导入长章后 CPU 嵌入长时间卡死工具调用。 */
+const SEARCH_INDEX_MAX_DURATION_MS = 8_000;
+const SEARCH_INDEX_MAX_CHUNKS = 24;
+const INDEX_CANCELLED_MESSAGE = "已取消本次任务";
+
+function throwIfIndexAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new Error(INDEX_CANCELLED_MESSAGE);
 }
 
 function splitIntoChunks(text: string, size: number, overlap: number): string[] {
@@ -119,11 +130,24 @@ async function replaceSourceChunks(
   projectId: string,
   source: IndexSource,
   settings: IndexSettings,
-): Promise<number> {
+  budget?: {
+    signal?: AbortSignal;
+    deadline?: number;
+    remainingChunks?: number;
+  },
+): Promise<{ chunks: number; skippedForBudget: boolean }> {
+  throwIfIndexAborted(budget?.signal);
   const db = await getDatabase();
   const texts = splitIntoChunks(source.content, settings.chunkSize, settings.chunkOverlap);
+  if (budget?.remainingChunks !== undefined && texts.length > budget.remainingChunks) {
+    return { chunks: 0, skippedForBudget: true };
+  }
   const chunks: Array<{ index: number; text: string; embedding: Uint8Array }> = [];
   for (let index = 0; index < texts.length; index += 1) {
+    throwIfIndexAborted(budget?.signal);
+    if (budget?.deadline !== undefined && Date.now() >= budget.deadline) {
+      return { chunks: 0, skippedForBudget: true };
+    }
     const text = texts[index];
     const embedding = await embedPassage(`${source.title}\n${text}`);
     chunks.push({ index, text, embedding: vectorToBlob(embedding) });
@@ -142,7 +166,7 @@ async function replaceSourceChunks(
       `, createId(), projectId, source.type, source.id, chunk.index, source.title, chunk.text, chunk.embedding, source.updatedAt);
     }
   });
-  return chunks.length;
+  return { chunks: chunks.length, skippedForBudget: false };
 }
 
 export async function indexProject(
@@ -150,8 +174,12 @@ export async function indexProject(
   options: {
     force?: boolean;
     onProgress?: (progress: IndexProgress) => void;
+    signal?: AbortSignal;
+    maxDurationMs?: number;
+    maxChunks?: number;
   } = {},
 ): Promise<IndexSummary> {
+  throwIfIndexAborted(options.signal);
   const settings = await getIndexSettings();
   if (!settings.enabled) throw new Error("本地索引已关闭");
   const db = await getDatabase();
@@ -167,11 +195,33 @@ export async function indexProject(
     await db.runAsync("DELETE FROM vector_chunks WHERE project_id = ? AND source_id = ?", projectId, sourceId);
   }
   const changed = sources.filter((source) => options.force || indexedBySource.get(source.id) !== source.updatedAt);
+  const deadline = options.maxDurationMs !== undefined ? Date.now() + options.maxDurationMs : undefined;
+  let remainingChunks = options.maxChunks;
   let chunkCount = 0;
+  let indexedSources = 0;
+  let partial = false;
   for (let index = 0; index < changed.length; index += 1) {
+    throwIfIndexAborted(options.signal);
+    if ((deadline !== undefined && Date.now() >= deadline)
+      || (remainingChunks !== undefined && remainingChunks <= 0)) {
+      partial = true;
+      break;
+    }
     const source = changed[index];
     options.onProgress?.({ completed: index, total: changed.length, title: source.title });
-    chunkCount += await replaceSourceChunks(projectId, source, settings);
+    const result = await replaceSourceChunks(projectId, source, settings, {
+      signal: options.signal,
+      deadline,
+      remainingChunks,
+    });
+    if (result.skippedForBudget) {
+      partial = true;
+      // 跳过超大单源后继续看下一个较小的变更源，避免一个长章堵住所有角色/世界书条目。
+      continue;
+    }
+    chunkCount += result.chunks;
+    indexedSources += 1;
+    if (remainingChunks !== undefined) remainingChunks -= result.chunks;
     options.onProgress?.({ completed: index + 1, total: changed.length, title: source.title });
   }
   const count = await db.getFirstAsync<{ total: number }>(
@@ -180,8 +230,9 @@ export async function indexProject(
   );
   return {
     sourceCount: sources.length,
-    indexedSources: changed.length,
+    indexedSources,
     chunkCount: count?.total ?? chunkCount,
+    partial,
   };
 }
 
@@ -205,12 +256,20 @@ export async function clearProjectIndex(projectId: string): Promise<void> {
 export async function searchProjectKnowledge(
   projectId: string,
   query: string,
+  options?: { signal?: AbortSignal },
 ): Promise<LocalSearchResult[]> {
+  throwIfIndexAborted(options?.signal);
   const normalized = query.trim();
   if (!normalized) return [];
   const settings = await getIndexSettings();
   if (!settings.enabled) return [];
-  await indexProject(projectId);
+  // 限制单次检索前的增量嵌入预算，避免写作或导入后同步重算全部章节导致工具长时间卡死。
+  await indexProject(projectId, {
+    signal: options?.signal,
+    maxDurationMs: SEARCH_INDEX_MAX_DURATION_MS,
+    maxChunks: SEARCH_INDEX_MAX_CHUNKS,
+  });
+  throwIfIndexAborted(options?.signal);
   const db = await getDatabase();
   const rows = await db.getAllAsync<VectorChunkRow>(`
     SELECT id, source_type, source_id, title, content, embedding

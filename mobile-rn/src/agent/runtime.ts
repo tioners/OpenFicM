@@ -788,40 +788,56 @@ async function runAgentLoop(input: LoopInput): Promise<LoopResult> {
           eventTitle = `${childAgent.name} 正在协作`;
           input.recorder.update(eventId, { title: eventTitle, detail: "正在读取作品并处理任务" });
           const childSelection = await selectionForAgent(childAgent, input.selection);
-          const childResult = await runAgentLoop({
-            ...input,
-            selection: childSelection,
-            history: [{ id: "delegated-task", role: "user", content: task }],
-            agent: childAgent,
-            consistencyReason: null,
-            consistencyEventId: null,
-            requiredSkill: requiredSkillForRequest(input.catalog, childAgent, task),
-            userRequest: task,
-            depth: input.depth + 1,
-          });
-          result = { agent_id: childAgent.id, agent_name: childAgent.name, result: childResult.content };
-          eventDetail = `${childAgent.name} 已返回结果`;
+          try {
+            const childResult = await runAgentLoop({
+              ...input,
+              selection: childSelection,
+              history: [{ id: "delegated-task", role: "user", content: task }],
+              agent: childAgent,
+              consistencyReason: null,
+              consistencyEventId: null,
+              requiredSkill: requiredSkillForRequest(input.catalog, childAgent, task),
+              userRequest: task,
+              depth: input.depth + 1,
+            });
+            result = { agent_id: childAgent.id, agent_name: childAgent.name, result: childResult.content };
+            eventDetail = `${childAgent.name} 已返回结果`;
+          } catch (childError) {
+            // 子智能体内的模型超时、断连、限流或用户取消属于致命故障，直接向上终止本轮任务；
+            // 若当成普通工具错误喂回主智能体，主智能体会反复重新委派同一个子智能体导致持续超时。
+            const detail = childError instanceof Error ? childError.message : String(childError);
+            input.recorder.update(eventId, { status: "error", title: eventTitle, detail });
+            throw childError;
+          }
         } else if (call.name === "evolve_author_style") {
-          const evolved = await evolveAuthorStyle({
-            projectId: input.project.id,
-            aiDraft: requiredArgument(call.arguments, "ai_draft"),
-            authorRevision: requiredArgument(call.arguments, "author_revision"),
-            selection: input.selection,
-          });
-          input.catalog.styleSelectionConfigured = true;
-          input.catalog.activeStyleProfile = evolved.profile;
-          input.catalog.availableStyleProfiles = [
-            evolved.profile,
-            ...input.catalog.availableStyleProfiles.filter((profile) => profile.id !== evolved.profile.id),
-          ];
-          result = {
-            success: true,
-            source: evolved.source,
-            profile_id: evolved.profile.id,
-            version: evolved.profile.version,
-            guide_characters: evolved.guide.length,
-          };
-          eventDetail = toolResultDetail(call.name, result);
+          const aiDraft = requiredArgument(call.arguments, "ai_draft");
+          const authorRevision = requiredArgument(call.arguments, "author_revision");
+          try {
+            const evolved = await evolveAuthorStyle({
+              projectId: input.project.id,
+              aiDraft,
+              authorRevision,
+              selection: input.selection,
+            });
+            input.catalog.styleSelectionConfigured = true;
+            input.catalog.activeStyleProfile = evolved.profile;
+            input.catalog.availableStyleProfiles = [
+              evolved.profile,
+              ...input.catalog.availableStyleProfiles.filter((profile) => profile.id !== evolved.profile.id),
+            ];
+            result = {
+              success: true,
+              source: evolved.source,
+              profile_id: evolved.profile.id,
+              version: evolved.profile.version,
+              guide_characters: evolved.guide.length,
+            };
+            eventDetail = toolResultDetail(call.name, result);
+          } catch (evolveError) {
+            const detail = evolveError instanceof Error ? evolveError.message : String(evolveError);
+            input.recorder.update(eventId, { status: "error", title: eventTitle, detail });
+            throw evolveError;
+          }
         } else {
           result = await executeAgentTool(input.project.id, call.name, call.arguments, {
             sessionId: input.catalog.sessionId,
@@ -879,6 +895,17 @@ async function runAgentLoop(input: LoopInput): Promise<LoopResult> {
         });
         messages.push({ role: "tool", content: JSON.stringify(result), toolCallId: call.id, toolName: call.name });
       } catch (error) {
+        // 用户取消或子智能体/内部模型调用已直接抛出的致命故障不能吞成工具结果。
+        if (input.signal?.aborted) {
+          input.recorder.update(eventId, { status: "error", detail: AGENT_CANCELLED_MESSAGE });
+          throw new Error(AGENT_CANCELLED_MESSAGE);
+        }
+        if (call.name === "delegate_agent" || call.name === "evolve_author_style") {
+          const message = error instanceof Error ? error.message : String(error);
+          if (!/^(只有主智能体|子智能体不在|缺少参数|该工具已在设置中禁用|用户未批准|.*无权使用工具)/.test(message)) {
+            throw error;
+          }
+        }
         const message = error instanceof Error ? error.message : String(error);
         input.recorder.update(eventId, { status: "error", detail: message });
         messages.push({

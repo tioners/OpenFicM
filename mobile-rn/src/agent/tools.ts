@@ -561,7 +561,9 @@ export async function executeAgentTool(
     return { results: chapters.map((chapter) => ({ id: chapter.id, title: chapter.title, excerpt: chapter.content.slice(0, 500) })) };
   }
   if (name === "search_knowledge") {
-    const results = await searchProjectKnowledge(projectId, requiredString(args, "query"));
+    const results = await searchProjectKnowledge(projectId, requiredString(args, "query"), {
+      signal: context?.signal,
+    });
     return {
       results: results.map((result) => ({
         source_type: result.sourceType,

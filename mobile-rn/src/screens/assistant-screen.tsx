@@ -1,4 +1,3 @@
-import { CliExperimentalNotice } from "@/components/cli-experimental-notice";
 import type { BottomTabNavigationProp } from "@react-navigation/bottom-tabs";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
@@ -706,18 +705,23 @@ export function AssistantScreen() {
       });
       progressMessageRef.current = progressMessage;
       let lastPersistedAt = 0;
+      let persistChain: Promise<void> = Promise.resolve();
       const persistTrace = (trace: AgentRunTrace, force = false) => {
         // 工具事件可能很密，节流写库；工具状态变化（开始/结束）强制落盘。
+        // 串行排队落盘，避免前一次写库还没结束又并发发起下一次，和写入工具的独占事务争锁。
         const now = Date.now();
         const touchedToolState = trace.events.some((event) => event.status === "running" || event.status === "error")
           || trace.status === "error";
         if (!force && !touchedToolState && now - lastPersistedAt < 1_500) return;
         lastPersistedAt = now;
-        void updateMessageMetadata(progressMessage.id, {
+        const snapshot = {
           agentTrace: trace,
-          taskStatus: trace.status === "error" ? "failed" : "running",
+          taskStatus: trace.status === "error" ? ("failed" as const) : ("running" as const),
           retryContext: runRetryContext,
-        }).catch(() => undefined);
+        };
+        persistChain = persistChain
+          .then(() => updateMessageMetadata(progressMessage.id, snapshot))
+          .catch(() => undefined);
       };
       // 重试时把上一轮已完成的写操作作为一条 assistant 消息接在用户消息之后，
       // 让模型知道"这些已经做过"，避免重复创建章节或重复改设定。
@@ -831,7 +835,6 @@ export function AssistantScreen() {
           </>
         )}
       />
-      <CliExperimentalNotice />
       <View style={styles.contextBar}>
         <Pressable accessibilityRole="button" accessibilityLabel="切换对话" disabled={sending} onPress={() => setSessionPickerVisible(true)} style={styles.chip}>
           <Ionicons name="chatbubble-ellipses-outline" size={16} color={colors.textMuted} />

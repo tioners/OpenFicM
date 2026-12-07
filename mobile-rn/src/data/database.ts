@@ -77,6 +77,7 @@ async function migrateProviders(database: SQLite.SQLiteDatabase): Promise<void> 
 async function migrate(database: SQLite.SQLiteDatabase): Promise<void> {
   await database.execAsync(`
     PRAGMA journal_mode = WAL;
+    PRAGMA busy_timeout = 5000;
     PRAGMA foreign_keys = ON;
 
     CREATE TABLE IF NOT EXISTS projects (

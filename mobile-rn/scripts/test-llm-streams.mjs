@@ -226,3 +226,19 @@ test('Anthropic-compatible non-stream signed and redacted thinking blocks stay i
     { type: 'tool_use', id: 'call', name: 'lookup', input: {}, extra_content: { google: { thought_signature: 'gemini-signature' } } }];
   assert.deepEqual(anthropicMessages([{ role: 'assistant', content: '', anthropicContent: blocks }])[0].content, blocks);
 });
+
+test('Chat completes after post-finish grace window if a relay omits [DONE] and holds the socket open', async () => {
+  let cancelled = false;
+  const events = [
+    { choices: [{ delta: { tool_calls: [{ index: 0, id: 'call1', function: { name: 'write_chapter', arguments: '{"title":"第1章","content":"正文"}' } }] } }] },
+    { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+  ].map(data => `data: ${JSON.stringify(data)}\n\n`).join('');
+  const stream = new ReadableStream({
+    start(controller) { controller.enqueue(encoder.encode(events)); },
+    cancel() { cancelled = true; },
+  });
+  const result = await readSseStream(stream, 'openai-chat', undefined, 30);
+  assert.equal(cancelled, true);
+  assert.equal(result.data.choices[0].finish_reason, 'tool_calls');
+  assert.equal(result.data.choices[0].message.tool_calls[0].function.name, 'write_chapter');
+});
