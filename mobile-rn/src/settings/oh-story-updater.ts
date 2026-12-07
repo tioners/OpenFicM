@@ -5,7 +5,9 @@ import { z } from "zod";
 import { getSetting, setSetting, setSettings } from "@/data/repositories";
 import type { AgentDefinition, AgentSkill } from "@/settings/config";
 
-const REPOSITORY = "worldwonderer/oh-story-claudecode";
+// 上游已从 worldwonderer/oh-story-claudecode 迁移到 zenstory-ai 组织；
+// package.source 仍保持 "oh-story-claudecode" 以兼容已安装的本地记录。
+const REPOSITORY = "zenstory-ai/oh-story-claudecode";
 const API_ROOT = `https://api.github.com/repos/${REPOSITORY}`;
 const RAW_ROOT = `https://raw.githubusercontent.com/${REPOSITORY}`;
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -47,16 +49,44 @@ const SKILL_SOURCES = [
   { path: "skills/story-short-scan/SKILL.md", name: "短篇扫榜" },
 ] as const;
 
-const AGENT_SOURCES = [
-  { path: "skills/story-setup/references/opencode/agents/chapter-extractor.md", key: "chapter-extractor", name: "章节信息提取", tools: READ_TOOL_NAMES },
-  { path: "skills/story-setup/references/opencode/agents/character-designer.md", key: "character-designer", name: "角色设计", tools: [...READ_TOOL_NAMES, ...CHARACTER_WRITE_TOOL_NAMES, ...WORLD_WRITE_TOOL_NAMES] },
-  { path: "skills/story-setup/references/opencode/agents/consistency-checker.md", key: "consistency-checker", name: "一致性检查", tools: READ_TOOL_NAMES },
-  { path: "skills/story-setup/references/opencode/agents/narrative-writer.md", key: "narrative-writer", name: "正文写作", tools: [...READ_TOOL_NAMES, ...CHAPTER_WRITE_TOOL_NAMES] },
-  { path: "skills/story-setup/references/opencode/agents/story-architect.md", key: "story-architect", name: "故事架构", tools: [...READ_TOOL_NAMES, ...CHARACTER_WRITE_TOOL_NAMES, ...WORLD_WRITE_TOOL_NAMES] },
-  { path: "skills/story-setup/references/opencode/agents/story-explorer.md", key: "story-explorer", name: "故事探索", tools: READ_TOOL_NAMES },
-  // 联网工具按运行时规则下发（见 agent/tool-selection.ts）：配置了搜索服务后它才能联网。
-  { path: "skills/story-setup/references/opencode/agents/story-researcher.md", key: "story-researcher", name: "资料调研", tools: READ_TOOL_NAMES },
+// oh-story v0.13.2 起移除 opencode 静态代理副本，改由 templates/agents 作为单一真源；
+// 按顺序匹配，优先使用新版模板目录，同时兼容旧版 Release 树结构。
+const AGENT_PATH_PREFIXES = [
+  "skills/story-setup/references/templates/agents",
+  "skills/story-setup/references/opencode/agents",
 ] as const;
+
+const AGENT_SOURCES = [
+  { key: "chapter-extractor", name: "章节信息提取", tools: READ_TOOL_NAMES },
+  { key: "character-designer", name: "角色设计", tools: [...READ_TOOL_NAMES, ...CHARACTER_WRITE_TOOL_NAMES, ...WORLD_WRITE_TOOL_NAMES] },
+  { key: "consistency-checker", name: "一致性检查", tools: READ_TOOL_NAMES },
+  { key: "narrative-writer", name: "正文写作", tools: [...READ_TOOL_NAMES, ...CHAPTER_WRITE_TOOL_NAMES] },
+  { key: "story-architect", name: "故事架构", tools: [...READ_TOOL_NAMES, ...CHARACTER_WRITE_TOOL_NAMES, ...WORLD_WRITE_TOOL_NAMES] },
+  { key: "story-explorer", name: "故事探索", tools: READ_TOOL_NAMES },
+  // 联网工具按运行时规则下发（见 agent/tool-selection.ts）：配置了搜索服务后它才能联网。
+  { key: "story-researcher", name: "资料调研", tools: READ_TOOL_NAMES },
+] as const;
+
+export function resolveOhStorySourcePaths(availablePaths: ReadonlySet<string>): {
+  skillPaths: Map<string, string>;
+  agentPaths: Map<string, string>;
+  missing: string[];
+} {
+  const skillPaths = new Map<string, string>();
+  const agentPaths = new Map<string, string>();
+  const missing: string[] = [];
+  for (const source of SKILL_SOURCES) {
+    if (availablePaths.has(source.path)) skillPaths.set(source.path, source.path);
+    else missing.push(source.path);
+  }
+  for (const source of AGENT_SOURCES) {
+    const candidates = AGENT_PATH_PREFIXES.map((prefix) => `${prefix}/${source.key}.md`);
+    const matched = candidates.find((candidate) => availablePaths.has(candidate));
+    if (matched) agentPaths.set(source.key, matched);
+    else missing.push(candidates[0]);
+  }
+  return { skillPaths, agentPaths, missing };
+}
 
 export const OH_STORY_SKILL_COUNT = SKILL_SOURCES.length;
 export const OH_STORY_AGENT_COUNT = AGENT_SOURCES.length;
@@ -350,15 +380,16 @@ function buildRemoteSkill(
 
 function buildRemoteAgent(
   source: (typeof AGENT_SOURCES)[number],
+  resolvedPath: string,
   content: string,
   release: OhStoryRelease,
   skillIds: string[],
 ): AgentDefinition {
-  const document = parseMarkdownDocument(content, source.path);
+  const document = parseMarkdownDocument(content, resolvedPath);
   return {
     id: `oh-story-agent--${source.key}`,
     name: source.name,
-    description: requiredMetadataText(document, "description", source.path),
+    description: requiredMetadataText(document, "description", resolvedPath),
     systemPrompt: `${MOBILE_AGENT_POLICY}\n\n来源版本：${release.version}\n\n${document.body}\n\n${MOBILE_AGENT_POLICY}`,
     modelId: "",
     enabled: true,
@@ -388,11 +419,14 @@ export async function installOhStoryRelease(
     }
   }
 
-  const requiredPaths = [...SKILL_SOURCES.map((item) => item.path), ...AGENT_SOURCES.map((item) => item.path)];
   const tree = sourceTree(await fetchJson(`${API_ROOT}/git/trees/${release.treeSha}?recursive=1`));
   if (tree.sha !== release.treeSha) throw new Error("GitHub 返回的源码修订与检查记录不一致");
-  const missing = requiredPaths.filter((path) => !tree.blobs.has(path));
-  if (missing.length) throw new Error(`Release 缺少必需文件: ${missing.join(", ")}`);
+  const resolved = resolveOhStorySourcePaths(new Set(tree.blobs.keys()));
+  if (resolved.missing.length) throw new Error(`Release 缺少必需文件: ${resolved.missing.join(", ")}`);
+  const requiredPaths = [
+    ...SKILL_SOURCES.map((item) => resolved.skillPaths.get(item.path)!),
+    ...AGENT_SOURCES.map((item) => resolved.agentPaths.get(item.key)!),
+  ];
 
   const documents = new Map<string, string>();
   let packageCharacters = 0;
@@ -415,7 +449,10 @@ export async function installOhStoryRelease(
 
   const skills = SKILL_SOURCES.map((source) => buildRemoteSkill(source, documents.get(source.path) ?? "", release));
   const skillIds = skills.map((skill) => skill.id);
-  const agents = AGENT_SOURCES.map((source) => buildRemoteAgent(source, documents.get(source.path) ?? "", release, skillIds));
+  const agents = AGENT_SOURCES.map((source) => {
+    const resolvedPath = resolved.agentPaths.get(source.key)!;
+    return buildRemoteAgent(source, resolvedPath, documents.get(resolvedPath) ?? "", release, skillIds);
+  });
   const hashSource = [...documents.entries()]
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([path, content]) => `${path}\n${content}`)
