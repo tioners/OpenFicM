@@ -80,6 +80,19 @@ import {
   type ContextLimitMode,
   type ContextOverflowMode,
 } from "@/agent/context-budget";
+import {
+  DEFAULT_SUBAGENT_PRESET,
+  effectiveSkillsForAgent,
+  parseSubagentPreset,
+  type SubagentPreset,
+} from "@/agent/agent-policy";
+import {
+  DEFAULT_MAX_AGENT_ITERATIONS,
+  MAX_MAX_AGENT_ITERATIONS,
+  MIN_MAX_AGENT_ITERATIONS,
+  parseMaxAgentIterations,
+  resolveAgentIterationBudget,
+} from "@/agent/loop-guard";
 import { themedStyles } from "@/themed-styles";
 import type { Model } from "@/types";
 
@@ -215,6 +228,8 @@ export function SettingsCategoryScreen({ category, onBack }: { category: Categor
   const [contextOverflow, setContextOverflow] = useState<ContextOverflowMode>("drop");
   const [compression, setCompression] = useState(false);
   const [pruneToolOutputs, setPruneToolOutputs] = useState(true);
+  const [maxAgentIterations, setMaxAgentIterations] = useState(String(DEFAULT_MAX_AGENT_ITERATIONS));
+  const [subagentPreset, setSubagentPreset] = useState<SubagentPreset>(DEFAULT_SUBAGENT_PRESET);
   const [autoSaveDelay, setAutoSaveDelay] = useState("1000");
   const [editorFontSize, setEditorFontSize] = useState("17");
   const [themeMode, setThemeModeState] = useState<ThemeMode>(() => getThemeMode());
@@ -297,7 +312,7 @@ export function SettingsCategoryScreen({ category, onBack }: { category: Categor
     setLoading(true);
     setError(null);
     try {
-      const [nextIndex, nextRules, nextSkills, nextAgents, nextPermissions, active, history, limitMode, tokenLimit, overflow, compress, prune, autoSave, fontSize, timeout, attempts, serverAttempts, rateLimitAttempts, retryOnTimeoutValue, streamValue, nextModels, nextOhStoryState, nextResourceState] = await Promise.all([
+      const [nextIndex, nextRules, nextSkills, nextAgents, nextPermissions, active, history, limitMode, tokenLimit, overflow, compress, prune, maxIterationsValue, subagentPresetValue, autoSave, fontSize, timeout, attempts, serverAttempts, rateLimitAttempts, retryOnTimeoutValue, streamValue, nextModels, nextOhStoryState, nextResourceState] = await Promise.all([
         getIndexSettings(),
         getAgentRules(),
         getAgentSkills(),
@@ -310,6 +325,8 @@ export function SettingsCategoryScreen({ category, onBack }: { category: Categor
         getSetting("context.overflow"),
         getSetting("context.compressSystemPrompts"),
         getSetting("context.pruneToolOutputs"),
+        getSetting("agent.maxIterations"),
+        getSetting("agent.subagentPreset"),
         getSetting("general.autoSaveDelay"),
         getSetting("general.editorFontSize"),
         getSetting("connections.requestTimeout"),
@@ -341,6 +358,8 @@ export function SettingsCategoryScreen({ category, onBack }: { category: Categor
       setContextOverflow(contextPolicy.overflow);
       setCompression(compress === "true");
       setPruneToolOutputs(prune !== "false");
+      setMaxAgentIterations(String(resolveAgentIterationBudget(maxIterationsValue).maxIterations));
+      setSubagentPreset(parseSubagentPreset(subagentPresetValue));
       setAutoSaveDelay(autoSave ?? "1000");
       setEditorFontSize(fontSize ?? "17");
       setRequestTimeout(timeout ?? "120000");
@@ -384,6 +403,14 @@ export function SettingsCategoryScreen({ category, onBack }: { category: Categor
       return;
     }
     void savePreference("context.tokenLimit", contextTokenLimit.trim());
+  };
+
+  const saveMaxAgentIterations = () => {
+    if (parseMaxAgentIterations(maxAgentIterations) === null) {
+      setError(`单次最大工具轮数必须是 ${MIN_MAX_AGENT_ITERATIONS} 到 ${MAX_MAX_AGENT_ITERATIONS} 之间的整数`);
+      return;
+    }
+    void savePreference("agent.maxIterations", maxAgentIterations.trim());
   };
 
   const downloadResources = async () => {
@@ -754,7 +781,15 @@ export function SettingsCategoryScreen({ category, onBack }: { category: Categor
             setPruneToolOutputs(value);
             void savePreference("context.pruneToolOutputs", String(value));
           }} />
-          <Text style={styles.fieldHint}>一次任务里读过的章节、角色等内容每轮都会重发。开启后，累计超过约 4 万字符时，较早的读取结果会换成占位说明（最近 4 条保留），写入结果、技能指令和子智能体结论不受影响；助手需要时会重新读取。能明显降低单次请求体量，减少被中转站限流。</Text>
+          <Text style={styles.fieldHint}>一次任务里读过的章节、角色等内容每轮都会重发。开启后，累计超过阈值（默认约 10 万字符，按 Token 模式随模型上下文窗口动态调整）时，会从最旧的大段只读结果开始增量折叠（最近 10 条完整保留），写入结果、技能指令和子智能体结论不受影响，避免撑爆上下文或诱发反复重读。</Text>
+          <Field
+            label={`单次最大工具轮数（${MIN_MAX_AGENT_ITERATIONS}-${MAX_MAX_AGENT_ITERATIONS}）`}
+            value={maxAgentIterations}
+            onChangeText={setMaxAgentIterations}
+            onBlur={saveMaxAgentIterations}
+            keyboardType="number-pad"
+          />
+          <Text style={styles.fieldHint}>默认 24 轮（主+子智能体共享请求预算按 2 倍自动联动，最少 48 次）。内置重复调用死循环检测：无写入间隔下反复调用相同查询会自动阻断并中止，无需靠压低轮数硬拦。</Text>
         </View>
       ) : null}
       {category === "style" ? (
@@ -844,29 +879,42 @@ export function SettingsCategoryScreen({ category, onBack }: { category: Categor
       ) : null}
       {category === "agents" ? (
         <View style={styles.section}>
-          {agents.map((agent) => (
-            <View key={agent.id} style={[styles.manageRow, activeAgentId === agent.id && styles.activeRow]}>
-              <View style={styles.manageText}>
-                <Text style={styles.settingLabel}>{agent.name}</Text>
-                <Text numberOfLines={2} style={styles.settingValue}>{agent.description || agent.systemPrompt}</Text>
-                <Text style={styles.modelHint}>
-                  {agent.source === "builtin" ? "OpenFicM 基础包" : agent.source === "remote" ? "oh-story 更新" : "自定义"} · {agent.kind === "primary" ? "主智能体" : "子智能体"} · {agent.skillIds.length} 个技能
-                </Text>
-                {agent.modelId ? <Text style={styles.modelHint}>{availableModels.find((model) => model.id === agent.modelId)?.name ?? "模型已删除"}</Text> : null}
+          <Text style={styles.fieldLabel}>委派子智能体分组</Text>
+          <OptionRow
+            options={[["builtin", "内置 6 个"], ["oh-story", "oh-story 7 个"], ["all", "全部"]]}
+            value={subagentPreset}
+            onChange={(value) => {
+              setSubagentPreset(value);
+              void savePreference("agent.subagentPreset", value);
+            }}
+          />
+          <Text style={styles.fieldHint}>避免内置 6 个与 oh-story 7 个职责重叠的子智能体同时暴露给主智能体（共 13 个容易诱发重复委派）。默认只启用内置 6 个，自定义子智能体在任意分组下都会保留。</Text>
+          {agents.map((agent) => {
+            const effectiveSkillCount = effectiveSkillsForAgent(agent, skills).length;
+            return (
+              <View key={agent.id} style={[styles.manageRow, activeAgentId === agent.id && styles.activeRow]}>
+                <View style={styles.manageText}>
+                  <Text style={styles.settingLabel}>{agent.name}</Text>
+                  <Text numberOfLines={2} style={styles.settingValue}>{agent.description || agent.systemPrompt}</Text>
+                  <Text style={styles.modelHint}>
+                    {agent.source === "builtin" ? "OpenFicM 基础包" : agent.source === "remote" ? "oh-story 更新" : "自定义"} · {agent.kind === "primary" ? "主智能体" : "子智能体"} · {effectiveSkillCount} 个可用技能
+                  </Text>
+                  {agent.modelId ? <Text style={styles.modelHint}>{availableModels.find((model) => model.id === agent.modelId)?.name ?? "模型已删除"}</Text> : null}
+                </View>
+                <Switch value={agent.enabled} onValueChange={(enabled) => void toggleAgent(agent.id, enabled)} trackColor={{ false: colors.border, true: colors.primary }} />
+                {agent.kind === "primary" ? (
+                  <Pressable accessibilityLabel={`选择 ${agent.name} 主智能体`} disabled={!agent.enabled} onPress={() => void selectAgent(agent)} style={styles.iconButton}>
+                    <Ionicons name={activeAgentId === agent.id ? "radio-button-on" : "radio-button-off"} size={21} color={activeAgentId === agent.id ? colors.primary : colors.textMuted} />
+                  </Pressable>
+                ) : <View style={styles.iconButton}><Ionicons name="git-branch-outline" size={20} color={colors.textMuted} /></View>}
+                {agent.source === "custom" ? (
+                  <Pressable accessibilityLabel="删除智能体" onPress={() => void removeAgent(agent.id)} style={styles.iconButton}>
+                    <Ionicons name="trash-outline" size={19} color={colors.textMuted} />
+                  </Pressable>
+                ) : <View style={styles.iconButton}><Ionicons name="lock-closed-outline" size={18} color={colors.textMuted} /></View>}
               </View>
-              <Switch value={agent.enabled} onValueChange={(enabled) => void toggleAgent(agent.id, enabled)} trackColor={{ false: colors.border, true: colors.primary }} />
-              {agent.kind === "primary" ? (
-                <Pressable accessibilityLabel={`选择 ${agent.name} 主智能体`} disabled={!agent.enabled} onPress={() => void selectAgent(agent)} style={styles.iconButton}>
-                  <Ionicons name={activeAgentId === agent.id ? "radio-button-on" : "radio-button-off"} size={21} color={activeAgentId === agent.id ? colors.primary : colors.textMuted} />
-                </Pressable>
-              ) : <View style={styles.iconButton}><Ionicons name="git-branch-outline" size={20} color={colors.textMuted} /></View>}
-              {agent.source === "custom" ? (
-                <Pressable accessibilityLabel="删除智能体" onPress={() => void removeAgent(agent.id)} style={styles.iconButton}>
-                  <Ionicons name="trash-outline" size={19} color={colors.textMuted} />
-                </Pressable>
-              ) : <View style={styles.iconButton}><Ionicons name="lock-closed-outline" size={18} color={colors.textMuted} /></View>}
-            </View>
-          ))}
+            );
+          })}
           <Field label="智能体名称" value={agentName} onChangeText={setAgentName} />
           <Field label="智能体说明" value={agentDescription} onChangeText={setAgentDescription} />
           <Field label="系统提示词" value={agentPrompt} onChangeText={setAgentPrompt} multiline style={styles.multiline} />

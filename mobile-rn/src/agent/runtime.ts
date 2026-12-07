@@ -40,6 +40,7 @@ import type {
   PlanTodo,
   Project,
   StyleProfile,
+  TurnToolMemory,
 } from "@/types";
 
 import { listNotes, noteScope } from "@/data/note-repositories";
@@ -67,14 +68,28 @@ import {
   type HistoryEntry,
   type HistoryLimit,
 } from "./context-budget";
-import { pruneToolOutputs } from "./context-pruning";
+import {
+  effectiveSkillsForAgent,
+  filterDelegatesByPreset,
+  parseSubagentPreset,
+  type SubagentPreset,
+} from "./agent-policy";
+import { pruneToolOutputs, resolvePruneThresholdCharacters } from "./context-pruning";
+import {
+  createLoopGuard,
+  resolveAgentIterationBudget,
+  type AgentIterationBudget,
+} from "./loop-guard";
 import { toolsForAgent as selectToolsForAgent, type ToolAvailability } from "./tool-selection";
+import {
+  createTurnMemoryCollector,
+  extractModifiedChapterId,
+  formatCrossTurnMemoryForPrompt,
+  parseTurnMemory,
+} from "./turn-memory";
 import { formatPlanForPrompt } from "./plan";
 
-const MAX_AGENT_ITERATIONS = 12;
 const MAX_DELEGATION_DEPTH = 1;
-// 主智能体与全部子智能体共享同一个请求预算，避免一条消息把中转站的 RPM 打满。
-const MAX_TOTAL_MODEL_REQUESTS = 24;
 const MAX_TRACE_STRING_LENGTH = 700;
 export const AGENT_CANCELLED_MESSAGE = "已取消本次任务";
 // 提示词里只列笔记标题，正文交给 read_note 按需加载，避免每次请求都背上全部笔记内容。
@@ -104,6 +119,8 @@ type RuntimeCatalog = {
   context: ContextPolicy;
   compressSystemPrompts: boolean;
   pruneToolOutputs: boolean;
+  subagentPreset: SubagentPreset;
+  iterationBudget: AgentIterationBudget;
   styleSelectionConfigured: boolean;
   activeStyleProfile: StyleProfile | null;
   availableStyleProfiles: StyleProfile[];
@@ -121,6 +138,7 @@ type LoopResult = {
   characterConsistencyChecked: boolean;
   worldConsistencyChecked: boolean;
   consistencyEventId: string | null;
+  turnMemory?: TurnToolMemory;
 };
 
 type TraceEventDraft = Omit<AgentTraceEvent, "id" | "startedAt" | "completedAt">;
@@ -148,6 +166,7 @@ type LoopInput = {
 export interface AgentRunResult {
   content: string;
   trace: AgentRunTrace;
+  turnMemory?: TurnToolMemory;
 }
 
 export class AgentRunError extends Error {
@@ -376,19 +395,24 @@ function normalizeQuestions(args: Record<string, unknown>): AgentClarificationQu
 }
 
 function enabledSkillsForAgent(catalog: RuntimeCatalog, agent: AgentDefinition): AgentSkill[] {
-  const allowedIds = new Set(agent.skillIds);
-  return catalog.skills.filter((skill) => skill.enabled && (!allowedIds.size || allowedIds.has(skill.id)));
+  return effectiveSkillsForAgent(agent, catalog.skills);
 }
 
 function enabledDelegates(catalog: RuntimeCatalog, agent: AgentDefinition): AgentDefinition[] {
-  const allowedIds = new Set(agent.delegatableAgentIds);
-  return catalog.agents.filter((candidate) => candidate.enabled && candidate.kind === "subagent" && allowedIds.has(candidate.id));
+  return filterDelegatesByPreset(agent, catalog.agents, catalog.subagentPreset);
 }
 
 // 内容包里的 toolNames 白名单固定在某次提交上，新增工具若必须等目录更新才能用，
 // 就得重新发布内容包。工具分配规则见 tool-selection.ts（纯函数，可脱离手机验证）。
-function toolsForAgent(agent: AgentDefinition, availability: ToolAvailability): AgentToolDefinition[] {
-  return selectToolsForAgent(agent, agentTools, availability);
+function toolsForAgent(catalog: RuntimeCatalog, agent: AgentDefinition): AgentToolDefinition[] {
+  const selected = selectToolsForAgent(agent, agentTools, catalog.toolAvailability);
+  const hasSkills = enabledSkillsForAgent(catalog, agent).length > 0;
+  const hasDelegates = enabledDelegates(catalog, agent).length > 0;
+  return selected.filter((tool) => {
+    if (tool.name === "activate_skill" && !hasSkills) return false;
+    if (tool.name === "delegate_agent" && !hasDelegates) return false;
+    return true;
+  });
 }
 
 function systemPrompt(input: {
@@ -444,11 +468,11 @@ function systemPrompt(input: {
 
   const skills = enabledSkillsForAgent(input.catalog, input.agent);
   if (skills.length) {
-    sections.push(`可按需激活的技能：\n${skills.map((skill) => `- ${skill.name}（${skill.id}）：${skill.description}`).join("\n")}\n\n动用技能的门槛：只要本轮任务落在某个技能的描述范围内，就先用 activate_skill 读取它的完整指令，再按该指令执行。不要等用户说出技能名，也不要凭对技能名称的猜测直接动手——技能指令往往规定了用户没有明说的检查项、禁用写法和交付格式，跳过它就会交出不符合要求的稿子。技能与用户本轮明确要求冲突时，以用户为准。`);
+    sections.push(`可按需激活的技能：\n${skills.map((skill) => `- ${skill.name}（${skill.id}）：${skill.description}`).join("\n")}\n\n动用技能的原则：仅在执行与某个技能核心职责直接匹配的实质性创作、结构设计或系统审校任务时，才调用 activate_skill 读取指令；闲聊、查资料、简单问答、小幅修改，或已在「本会话近期已激活技能」中的技能，不要重复激活。单轮最多激活 1-2 个最相关技能，避免链式激活多个重叠技能。技能与用户本轮明确要求冲突时，以用户为准。`);
   }
   const delegates = enabledDelegates(input.catalog, input.agent);
   if (delegates.length) {
-    sections.push(`可委派的子智能体：\n${delegates.map((agent) => `- ${agent.name}（${agent.id}）：${agent.description}`).join("\n")}\n需要额外专业视角时才调用 delegate_agent，委派任务包含目标、作品上下文、交付物和限制；单轮续写、润色或小改动自己完成即可，不要为了形式分工额外发起请求。主智能体负责整合结果，不能把子智能体原文不加判断地直接转交用户。`);
+    sections.push(`可委派的子智能体：\n${delegates.map((agent) => `- ${agent.name}（${agent.id}）：${agent.description}`).join("\n")}\n仅在需要跨多章全面探索、独立深度一致性审查或复杂专项分工时调用 delegate_agent，委派任务须包含目标、作品上下文、交付物和限制。何时不要委派：查阅 1-3 个指定章节、核对少量角色/世界书/笔记、单章续写润色或局部修改、普通问答——这些请直接自己完成，避免在同一轮委派多个职责重叠的子智能体。主智能体负责整合结果，不能把子智能体原文不加判断地直接转交用户。`);
   }
   return sections.join("\n\n");
 }
@@ -566,7 +590,7 @@ async function selectionForAgent(agent: AgentDefinition, fallback: ModelSelectio
 async function prepareHistory(
   input: LoopInput,
   limit: HistoryLimit,
-): Promise<{ history: AgentMessage[]; summary: string | null }> {
+): Promise<{ history: AgentMessage[]; summary: string | null; keptMemories: TurnToolMemory[] }> {
   const sessionId = input.depth === 0 && input.catalog.context.overflow === "summarize"
     ? input.catalog.sessionId
     : null;
@@ -611,9 +635,14 @@ async function prepareHistory(
       });
     }
   }
+  const kept = input.history.slice(keepFrom);
+  const keptMemories = input.depth === 0
+    ? kept.flatMap((entry) => entry.role === "assistant" && entry.turnMemory ? [entry.turnMemory] : [])
+    : [];
   return {
-    history: input.history.slice(keepFrom).map((entry) => ({ role: entry.role, content: entry.content })),
+    history: kept.map((entry) => ({ role: entry.role, content: entry.content })),
     summary: summary?.content ?? null,
+    keptMemories,
   };
 }
 
@@ -628,7 +657,7 @@ async function runAgentLoop(input: LoopInput): Promise<LoopResult> {
   const systemContent = input.catalog.compressSystemPrompts
     ? prompt.split("\n").map((line) => line.trim()).filter(Boolean).join("\n")
     : prompt;
-  const tools = toolsForAgent(input.agent, input.catalog.toolAvailability);
+  const tools = toolsForAgent(input.catalog, input.agent);
   const allowedToolNames = new Set(tools.map((tool) => tool.name));
   const policy = input.catalog.context;
   // 按 Token 限制时，一次请求里消息部分能用的额度：上限先扣掉留给回复的输出上限，再扣工具定义。
@@ -645,19 +674,46 @@ async function runAgentLoop(input: LoopInput): Promise<LoopResult> {
         - (input.requiredSkill ? estimateTokens(input.requiredSkill.instructions) : 0)
         - (policy.overflow === "summarize" ? SUMMARY_TOKEN_RESERVE : 0),
     });
+  const crossTurnMemory = input.depth === 0
+    ? formatCrossTurnMemoryForPrompt({
+      memories: prepared.keptMemories,
+      availableSkills: enabledSkillsForAgent(input.catalog, input.agent),
+      skipSkillIds: input.requiredSkill ? new Set([input.requiredSkill.id]) : undefined,
+      modifiedChapterId: extractModifiedChapterId(input.consistencyReason),
+      ...(messageTokenBudget !== null && messageTokenBudget < 40_000
+        ? {
+          maxDigestChars: Math.max(2_000, Math.floor(messageTokenBudget * 0.18)),
+          maxSkillChars: Math.max(0, Math.floor(messageTokenBudget * 0.15)),
+        }
+        : {}),
+    })
+    : { memorySection: null, skillSection: null, preActivatedSkillIds: new Set<string>() };
+  const baseSystemPrompt = prepared.summary ? appendSummaryToPrompt(systemContent, prepared.summary) : systemContent;
+  const enrichedSystemPrompt = [
+    baseSystemPrompt,
+    crossTurnMemory.memorySection,
+    crossTurnMemory.skillSection,
+  ].filter(Boolean).join("\n\n");
   const messages: AgentMessage[] = [
     {
       role: "system",
-      content: prepared.summary ? appendSummaryToPrompt(systemContent, prepared.summary) : systemContent,
+      content: enrichedSystemPrompt,
     },
     ...prepared.history,
   ];
+  const memoryCollector = input.depth === 0 ? createTurnMemoryCollector() : null;
+  const loopGuard = createLoopGuard();
+  const maxIterations = input.depth === 0
+    ? input.catalog.iterationBudget.maxIterations
+    : input.catalog.iterationBudget.subagentMaxIterations;
+  const pruneThreshold = resolvePruneThresholdCharacters(messageTokenBudget);
   let consistencyRequired = Boolean(input.consistencyReason);
   let characterConsistencyChecked = false;
   let worldConsistencyChecked = false;
   let consistencyEventId = input.consistencyEventId;
 
   if (input.requiredSkill) {
+    memoryCollector?.recordSkill({ id: input.requiredSkill.id, name: input.requiredSkill.name });
     const skillEventId = input.recorder.add({
       kind: "skill",
       status: "running",
@@ -688,14 +744,16 @@ async function runAgentLoop(input: LoopInput): Promise<LoopResult> {
     });
   }
 
-  for (let iteration = 0; iteration < MAX_AGENT_ITERATIONS; iteration += 1) {
+  for (let iteration = 0; iteration < maxIterations; iteration += 1) {
     throwIfAborted(input.signal);
     if (input.budget.remaining <= 0) {
-      throw new Error("本次任务的模型请求次数已达上限，请拆分需求后重试");
+      throw new Error(`本次任务的模型请求次数已达上限（共 ${input.catalog.iterationBudget.maxTotalModelRequests} 次），请拆分需求或在“设置 → 上下文”中调大上限后重试`);
     }
     input.budget.remaining -= 1;
     // 只裁剪"要发出去的那一份"：messages 本身保留完整结果，工具配对与 trace 不受影响。
-    const outgoing = input.catalog.pruneToolOutputs ? pruneToolOutputs(messages) : messages;
+    const outgoing = input.catalog.pruneToolOutputs
+      ? pruneToolOutputs(messages, { minimumCharacters: pruneThreshold })
+      : messages;
     const turn = await callModel(
       input.selection,
       messageTokenBudget === null ? outgoing : fitToolOutputs(outgoing, messageTokenBudget),
@@ -727,8 +785,12 @@ async function runAgentLoop(input: LoopInput): Promise<LoopResult> {
         characterConsistencyChecked,
         worldConsistencyChecked,
         consistencyEventId,
+        turnMemory: memoryCollector?.build(),
       };
     }
+
+    let turnErrorCalls = 0;
+    let turnBlockedCalls = 0;
 
     for (const call of turn.toolCalls) {
       throwIfAborted(input.signal);
@@ -739,6 +801,42 @@ async function runAgentLoop(input: LoopInput): Promise<LoopResult> {
           : call.name === "ask_user"
             ? "question"
             : "tool";
+      const guardDecision = loopGuard.beforeToolCall(call.name, call.arguments);
+      if (guardDecision.action === "abort") {
+        const abortEventId = input.recorder.add({
+          kind,
+          status: "error",
+          title: toolDisplayName(call.name),
+          agentName: input.agent.name,
+          toolName: call.name,
+          detail: guardDecision.reason,
+          input: formatTracePayload(call.arguments),
+        });
+        input.recorder.update(abortEventId, { status: "error", detail: guardDecision.reason });
+        throw new Error(`${input.agent.name} ${guardDecision.reason}`);
+      }
+      if (guardDecision.action === "block") {
+        const blockEventId = input.recorder.add({
+          kind,
+          status: "error",
+          title: toolDisplayName(call.name),
+          agentName: input.agent.name,
+          toolName: call.name,
+          detail: guardDecision.reason,
+          input: formatTracePayload(call.arguments),
+        });
+        input.recorder.update(blockEventId, { status: "error", detail: guardDecision.reason });
+        loopGuard.recordToolOutcome(call.name, call.arguments, "blocked");
+        turnBlockedCalls += 1;
+        messages.push({
+          role: "tool",
+          content: JSON.stringify({ blocked: true, reason: guardDecision.reason }),
+          toolCallId: call.id,
+          toolName: call.name,
+        });
+        continue;
+      }
+
       const permission = input.catalog.permissions[call.name] ?? "ask";
       const eventId = input.recorder.add({
         kind,
@@ -774,7 +872,16 @@ async function runAgentLoop(input: LoopInput): Promise<LoopResult> {
           const skill = enabledSkillsForAgent(input.catalog, input.agent)
             .find((item) => item.id === requested || item.name === requested);
           if (!skill) throw new Error(`技能不在 ${input.agent.name} 的可用列表中: ${requested}`);
-          result = { skill_id: skill.id, skill_name: skill.name, instructions: skill.instructions };
+          if (crossTurnMemory.preActivatedSkillIds.has(skill.id)) {
+            result = {
+              skill_id: skill.id,
+              skill_name: skill.name,
+              already_active: true,
+              note: "该技能已在当前上下文的「本会话近期已激活技能」中提供，请直接按其指令执行，无需重复激活。",
+            };
+          } else {
+            result = { skill_id: skill.id, skill_name: skill.name, instructions: skill.instructions };
+          }
           eventTitle = `已激活技能：${skill.name}`;
           eventDetail = skill.description;
         } else if (call.name === "delegate_agent") {
@@ -885,6 +992,8 @@ async function runAgentLoop(input: LoopInput): Promise<LoopResult> {
             }
           }
         }
+        loopGuard.recordToolOutcome(call.name, call.arguments, "success");
+        memoryCollector?.recordToolResult(call.name, call.arguments, result);
         input.recorder.update(eventId, {
           status: "completed",
           title: eventTitle,
@@ -893,7 +1002,10 @@ async function runAgentLoop(input: LoopInput): Promise<LoopResult> {
             ? undefined
             : formatTracePayload(result),
         });
-        messages.push({ role: "tool", content: JSON.stringify(result), toolCallId: call.id, toolName: call.name });
+        const payload = guardDecision.action === "warn"
+          ? { ...result, _loop_notice: guardDecision.notice }
+          : result;
+        messages.push({ role: "tool", content: JSON.stringify(payload), toolCallId: call.id, toolName: call.name });
       } catch (error) {
         // 用户取消或子智能体/内部模型调用已直接抛出的致命故障不能吞成工具结果。
         if (input.signal?.aborted) {
@@ -906,6 +1018,8 @@ async function runAgentLoop(input: LoopInput): Promise<LoopResult> {
             throw error;
           }
         }
+        turnErrorCalls += 1;
+        loopGuard.recordToolOutcome(call.name, call.arguments, "error");
         const message = error instanceof Error ? error.message : String(error);
         input.recorder.update(eventId, { status: "error", detail: message });
         messages.push({
@@ -916,8 +1030,17 @@ async function runAgentLoop(input: LoopInput): Promise<LoopResult> {
         });
       }
     }
+
+    const turnOutcome = loopGuard.afterTurn({
+      totalCalls: turn.toolCalls.length,
+      errorCalls: turnErrorCalls,
+      blockedCalls: turnBlockedCalls,
+    });
+    if (turnOutcome.abort) {
+      throw new Error(`${input.agent.name} ${turnOutcome.reason}`);
+    }
   }
-  throw new Error(`${input.agent.name} 工具调用次数过多，已停止本次任务`);
+  throw new Error(`${input.agent.name} 已达到单次最大工具轮数（${maxIterations} 轮），已停止本次任务；可在“设置 → 上下文”中调整上限或拆分需求重试`);
 }
 
 export async function runAgent(input: {
@@ -941,7 +1064,7 @@ export async function runAgent(input: {
     catch (error) { if (error instanceof HarnessRunError) throw new AgentRunError(error.message, error.trace); throw error; }
   }
   const consistencyKey = `agent.pendingConsistency.${input.project.id}`;
-  const [rules, skills, agents, permissions, activeAgentId, historyLimitValue, limitModeValue, tokenLimitValue, overflowValue, compressValue, pruneValue, pendingConsistency, styleSelection, availableStyleProfiles, notes, searchProviders, webFetchValue, skillManagementValue, attachments, plan] = await Promise.all([
+  const [rules, skills, agents, permissions, activeAgentId, historyLimitValue, limitModeValue, tokenLimitValue, overflowValue, compressValue, pruneValue, subagentPresetValue, maxIterationsValue, pendingConsistency, styleSelection, availableStyleProfiles, notes, searchProviders, webFetchValue, skillManagementValue, attachments, plan] = await Promise.all([
     getAgentRules(),
     getAgentSkills(),
     getAgentDefinitions(),
@@ -953,6 +1076,8 @@ export async function runAgent(input: {
     getSetting("context.overflow"),
     getSetting("context.compressSystemPrompts"),
     getSetting("context.pruneToolOutputs"),
+    getSetting("agent.subagentPreset"),
+    getSetting("agent.maxIterations"),
     getSetting(consistencyKey),
     getActiveStyleSelection(input.project.id),
     listStyleProfiles(input.project.id),
@@ -963,6 +1088,7 @@ export async function runAgent(input: {
     input.sessionId ? listAttachments(input.sessionId) : Promise.resolve([]),
     input.sessionId ? getSessionPlan(input.sessionId) : Promise.resolve([]),
   ]);
+  const iterationBudget = resolveAgentIterationBudget(maxIterationsValue);
   const catalog: RuntimeCatalog = {
     rules,
     skills,
@@ -977,6 +1103,8 @@ export async function runAgent(input: {
     compressSystemPrompts: compressValue === "true",
     // 默认开启：未设置过（null）时也按开启处理。
     pruneToolOutputs: pruneValue !== "false",
+    subagentPreset: parseSubagentPreset(subagentPresetValue),
+    iterationBudget,
     styleSelectionConfigured: styleSelection.configured,
     activeStyleProfile: styleSelection.profile,
     availableStyleProfiles,
@@ -1016,7 +1144,12 @@ export async function runAgent(input: {
       selection: input.selection,
       history: input.history
         .filter((message) => !(message.role === "assistant" && message.metadata?.taskStatus === "failed"))
-        .map((message) => ({ id: message.id, role: message.role, content: message.content })),
+        .map((message) => ({
+          id: message.id,
+          role: message.role,
+          content: message.content,
+          turnMemory: parseTurnMemory(message.metadata?.turnMemory),
+        })),
       catalog,
       agent,
       consistencyReason,
@@ -1027,14 +1160,18 @@ export async function runAgent(input: {
       requiredSkill,
       userRequest,
       depth: 0,
-      budget: { remaining: MAX_TOTAL_MODEL_REQUESTS },
+      budget: { remaining: iterationBudget.maxTotalModelRequests },
       signal: input.signal,
     });
     if (result.consistencyRequired) {
       await setSetting(consistencyKey, "");
     }
     recorder.complete();
-    return { content: result.content, trace: recorder.snapshot() };
+    return {
+      content: result.content,
+      trace: recorder.snapshot(),
+      ...(result.turnMemory ? { turnMemory: result.turnMemory } : {}),
+    };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     recorder.fail(message);

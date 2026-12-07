@@ -19,7 +19,7 @@ const PACKAGE_KEY = "content.ohStory.package";
 const PREVIOUS_PACKAGE_KEY = "content.ohStory.previousPackage";
 const LAST_CHECK_KEY = "content.ohStory.lastCheck";
 
-const READ_TOOL_NAMES = [
+const READ_ONLY_LOOKUP_TOOL_NAMES = [
   "list_chapters",
   "read_chapter",
   "search_chapters",
@@ -28,8 +28,12 @@ const READ_TOOL_NAMES = [
   "read_character",
   "list_world_entries",
   "read_world_entry",
+];
+const READ_TOOL_NAMES = [
+  ...READ_ONLY_LOOKUP_TOOL_NAMES,
   "activate_skill",
 ];
+const READ_ONLY_SUBAGENT_KEYS = new Set(["chapter-extractor", "story-explorer", "story-researcher"]);
 const CHAPTER_WRITE_TOOL_NAMES = ["write_chapter", "edit_chapter"];
 const CHARACTER_WRITE_TOOL_NAMES = ["create_character", "edit_character", "delete_character"];
 const WORLD_WRITE_TOOL_NAMES = ["create_world_entry", "edit_world_entry", "delete_world_entry"];
@@ -57,14 +61,14 @@ const AGENT_PATH_PREFIXES = [
 ] as const;
 
 const AGENT_SOURCES = [
-  { key: "chapter-extractor", name: "章节信息提取", tools: READ_TOOL_NAMES },
+  { key: "chapter-extractor", name: "章节信息提取", tools: READ_ONLY_LOOKUP_TOOL_NAMES },
   { key: "character-designer", name: "角色设计", tools: [...READ_TOOL_NAMES, ...CHARACTER_WRITE_TOOL_NAMES, ...WORLD_WRITE_TOOL_NAMES] },
   { key: "consistency-checker", name: "一致性检查", tools: READ_TOOL_NAMES },
   { key: "narrative-writer", name: "正文写作", tools: [...READ_TOOL_NAMES, ...CHAPTER_WRITE_TOOL_NAMES] },
   { key: "story-architect", name: "故事架构", tools: [...READ_TOOL_NAMES, ...CHARACTER_WRITE_TOOL_NAMES, ...WORLD_WRITE_TOOL_NAMES] },
-  { key: "story-explorer", name: "故事探索", tools: READ_TOOL_NAMES },
+  { key: "story-explorer", name: "故事探索", tools: READ_ONLY_LOOKUP_TOOL_NAMES },
   // 联网工具按运行时规则下发（见 agent/tool-selection.ts）：配置了搜索服务后它才能联网。
-  { key: "story-researcher", name: "资料调研", tools: READ_TOOL_NAMES },
+  { key: "story-researcher", name: "资料调研", tools: READ_ONLY_LOOKUP_TOOL_NAMES },
 ] as const;
 
 export function resolveOhStorySourcePaths(availablePaths: ReadonlySet<string>): {
@@ -451,7 +455,8 @@ export async function installOhStoryRelease(
   const skillIds = skills.map((skill) => skill.id);
   const agents = AGENT_SOURCES.map((source) => {
     const resolvedPath = resolved.agentPaths.get(source.key)!;
-    return buildRemoteAgent(source, resolvedPath, documents.get(resolvedPath) ?? "", release, skillIds);
+    const assignedSkillIds = READ_ONLY_SUBAGENT_KEYS.has(source.key) ? [] : skillIds;
+    return buildRemoteAgent(source, resolvedPath, documents.get(resolvedPath) ?? "", release, assignedSkillIds);
   });
   const hashSource = [...documents.entries()]
     .sort(([left], [right]) => left.localeCompare(right))

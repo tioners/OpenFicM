@@ -1,4 +1,5 @@
 import type { AgentMessage } from "@/llm/types";
+import type { TurnToolMemory } from "@/types";
 
 import { PRUNE_KEEP_RECENT, pruneToolOutputs } from "./context-pruning";
 
@@ -101,6 +102,7 @@ export interface HistoryEntry {
   id: string;
   role: "user" | "assistant" | "system";
   content: string;
+  turnMemory?: TurnToolMemory | null;
 }
 
 export type HistoryLimit =
@@ -238,15 +240,15 @@ export function appendSummaryToPrompt(prompt: string, summary: string): string {
 }
 
 /**
- * Token 上限模式下的兜底：一次任务里工具结果把请求撑过上限时，不论累计字符数多少，
- * 都清理较早的只读工具结果，仍超出就只保留最近一条。写入类结果始终保留，
+ * Token 上限模式下的兜底：一次任务里工具结果把请求撑过上限时，按保留窗口逐步降档清理较早的
+ * 只读工具结果，尽量保留最近读取的工作集。写入类结果始终保留，
  * 所以极端情况下仍可能超限——那时由供应商返回明确的超长错误。
  */
 export function fitToolOutputs(messages: AgentMessage[], maxTokens: number): AgentMessage[] {
   let fitted = messages;
-  for (const keepRecent of [PRUNE_KEEP_RECENT, 1]) {
+  for (const keepRecent of [PRUNE_KEEP_RECENT, 6, 3, 1]) {
     if (estimateMessagesTokens(fitted) <= maxTokens) break;
-    fitted = pruneToolOutputs(messages, { minimumCharacters: 0, keepRecent });
+    fitted = pruneToolOutputs(messages, { minimumCharacters: 0, keepRecent, targetCharacters: 0 });
   }
   return fitted;
 }

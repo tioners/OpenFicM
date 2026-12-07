@@ -226,6 +226,25 @@ export interface AgentClarificationResponse {
   cancelled: boolean;
 }
 
+export interface ActivatedSkillMemory {
+  id: string;
+  name: string;
+}
+
+export interface ToolDigestEntry {
+  tool: string;
+  kind: "read" | "write" | "delegate";
+  target?: string;
+  targetId?: string;
+  digest: string;
+}
+
+export interface TurnToolMemory {
+  version: 1;
+  activatedSkills: ActivatedSkillMemory[];
+  entries: ToolDigestEntry[];
+}
+
 export interface ChatMessageMetadata {
   agentTrace?: AgentRunTrace;
   taskStatus?: "running" | "completed" | "failed";
@@ -233,6 +252,8 @@ export interface ChatMessageMetadata {
   errorDetail?: string;
   /** 连续重试时，前几轮已经攒下的执行记录（避免第二次失败把第一次的进度也丢掉）。 */
   priorExecutionRecord?: string;
+  /** 本轮主智能体读取/写入的关键摘要与已激活技能，供后续轮次跨轮复用。 */
+  turnMemory?: TurnToolMemory;
   retryContext?: {
     userMessageId: string;
     modelId: string;

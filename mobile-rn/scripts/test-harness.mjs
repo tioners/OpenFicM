@@ -11,6 +11,7 @@ const scripts = [
   'test-agy-protocol.mjs',
   'test-llm-streams.mjs',
   'test-oh-story-updater.mjs',
+  'test-agent-efficiency.mjs',
 ];
 for (const script of scripts) {
   console.log(`\n=== ${script} ===`);

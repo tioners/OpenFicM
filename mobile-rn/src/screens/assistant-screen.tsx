@@ -753,17 +753,15 @@ export function AssistantScreen() {
         },
       });
       // 任务正常结束：用最终结果覆盖占位消息，避免留下两条助手消息。
-      await updateMessageMetadata(progressMessage.id, {
-        agentTrace: response.trace,
-        taskStatus: "completed",
-        retryContext: runRetryContext,
-      });
-      await updateMessageContent(progressMessage.id, response.content);
-      const assistantMessage = { ...progressMessage, content: response.content, metadata: {
+      const completedMetadata = {
         agentTrace: response.trace,
         taskStatus: "completed" as const,
+        ...(response.turnMemory ? { turnMemory: response.turnMemory } : {}),
         retryContext: runRetryContext,
-      } };
+      };
+      await updateMessageMetadata(progressMessage.id, completedMetadata);
+      await updateMessageContent(progressMessage.id, response.content);
+      const assistantMessage = { ...progressMessage, content: response.content, metadata: completedMetadata };
       if (!isCurrentRequest()) return;
       setMessages((current) => {
         if (!retry) return [...current, assistantMessage];

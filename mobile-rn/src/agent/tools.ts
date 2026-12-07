@@ -55,6 +55,11 @@ import {
   workspaceTools,
   type ToolExecutionContext,
 } from "./workspace-tools";
+import {
+  buildChapterListItems,
+  buildWorldEntryListItems,
+  resolveNamedRecord,
+} from "./tool-helpers";
 
 const MAX_TOOL_TEXT_CHARACTERS = 20_000;
 
@@ -66,15 +71,15 @@ function boundedToolText(value: string, maximum = MAX_TOOL_TEXT_CHARACTERS): { t
 export const agentTools: AgentToolDefinition[] = [
   {
     name: "list_chapters",
-    description: "列出当前项目的章节",
+    description: "列出当前项目的章节（包含章节 ID、字数和开头预览，查上一章字数可直接从此结果获取，不必额外 read_chapter）",
     parameters: { type: "object", properties: {}, required: [], additionalProperties: false },
   },
   {
     name: "read_chapter",
-    description: "读取指定章节的完整正文",
+    description: "读取指定章节的完整正文，支持传章节 ID 或章节标题",
     parameters: {
       type: "object",
-      properties: { chapter_id: { type: "string", description: "章节 ID" } },
+      properties: { chapter_id: { type: "string", description: "章节 ID 或章节标题" } },
       required: ["chapter_id"],
       additionalProperties: false,
     },
@@ -106,25 +111,25 @@ export const agentTools: AgentToolDefinition[] = [
   },
   {
     name: "read_character",
-    description: "读取指定角色的完整设定",
+    description: "读取指定角色的完整设定，支持传角色 ID 或角色名称（已知角色名时可直接调用，不必先 list_characters）",
     parameters: {
       type: "object",
-      properties: { character_id: { type: "string", description: "角色 ID" } },
+      properties: { character_id: { type: "string", description: "角色 ID 或角色名称" } },
       required: ["character_id"],
       additionalProperties: false,
     },
   },
   {
     name: "list_world_entries",
-    description: "列出当前项目中启用的世界书条目",
+    description: "列出当前项目中启用的世界书条目（包含条目 ID、字数与内容预览）",
     parameters: { type: "object", properties: {}, required: [], additionalProperties: false },
   },
   {
     name: "read_world_entry",
-    description: "读取指定世界书条目的完整内容",
+    description: "读取指定世界书条目的完整内容，支持传条目 ID 或条目标题（已知标题时可直接调用，不必先 list_world_entries）",
     parameters: {
       type: "object",
-      properties: { entry_id: { type: "string", description: "世界书条目 ID" } },
+      properties: { entry_id: { type: "string", description: "世界书条目 ID 或条目标题" } },
       required: ["entry_id"],
       additionalProperties: false,
     },
@@ -168,7 +173,7 @@ export const agentTools: AgentToolDefinition[] = [
   },
   {
     name: "activate_skill",
-    description: "读取一个已启用技能的完整专业指令。任务落在某个技能的描述范围内时必须先调用，再按返回的指令执行；不要等用户点名技能，也不要只凭技能名称猜测做法",
+    description: "按需读取一个已启用技能的完整专业指令。仅在执行与该技能核心职责直接匹配的实质性创作、结构设计或系统审校任务，且本会话近期尚未激活该技能时调用；闲聊、查资料、简单问答或小幅修改无需调用，单轮最多激活 1-2 个最相关技能",
     parameters: {
       type: "object",
       properties: { skill_name: { type: "string", description: "可用技能列表中的完整名称" } },
@@ -178,7 +183,7 @@ export const agentTools: AgentToolDefinition[] = [
   },
   {
     name: "delegate_agent",
-    description: "把自包含任务委派给当前主智能体允许的一个子智能体，并返回其执行结果",
+    description: "把需要跨多章全面探索或独立深度审校的自包含任务委派给子智能体，并返回其结论。何时不要使用：查阅 1-3 个指定章节、核对少量角色/世界书/笔记、单章续写润色或局部修改、普通问答——这些请直接自己完成。不要在同一轮委派多个职责重叠的子智能体",
     parameters: {
       type: "object",
       properties: {
@@ -548,11 +553,15 @@ export async function executeAgentTool(
   }
   if (name === "list_chapters") {
     const chapters = await listChapters(projectId);
-    return { chapters: chapters.map(({ id, title, volumeId, orderIndex, updatedAt }) => ({ id, title, volumeId, orderIndex, updatedAt })) };
+    return { chapters: buildChapterListItems(chapters) };
   }
   if (name === "read_chapter") {
-    const chapter = await getChapter(requiredString(args, "chapter_id"));
-    if (!chapter || chapter.projectId !== projectId) throw new Error("未找到章节");
+    const reference = optionalString(args, "chapter_id") ?? optionalString(args, "title");
+    if (!reference) throw new Error("缺少参数 chapter_id");
+    let chapter = await getChapter(reference.trim());
+    if (!chapter || chapter.projectId !== projectId) {
+      chapter = resolveNamedRecord(await listChapters(projectId), reference, (item) => item.title, "章节");
+    }
     const content = boundedToolText(chapter.content);
     return { chapter: { ...chapter, content: content.text }, content_truncated: content.truncated };
   }
@@ -587,8 +596,12 @@ export async function executeAgentTool(
     };
   }
   if (name === "read_character") {
-    const character = await getCharacter(requiredString(args, "character_id"));
-    if (!character || character.projectId !== projectId) throw new Error("未找到角色");
+    const reference = optionalString(args, "character_id") ?? optionalString(args, "name");
+    if (!reference) throw new Error("缺少参数 character_id");
+    let character = await getCharacter(reference.trim());
+    if (!character || character.projectId !== projectId) {
+      character = resolveNamedRecord(await listCharacters(projectId), reference, (item) => item.name, "角色");
+    }
     const description = boundedToolText(character.description);
     return {
       character: { ...character, description: description.text },
@@ -601,20 +614,17 @@ export async function executeAgentTool(
     const entries = await listWorldInfoEntries(worldInfo.id);
     return {
       world_info: { id: worldInfo.id, name: worldInfo.name, description: worldInfo.description },
-      entries: entries.filter((entry) => entry.isEnabled).map(({ id, uid, name, tokenCount, updatedAt }) => ({
-        id,
-        uid,
-        name,
-        token_count: tokenCount,
-        updated_at: updatedAt,
-      })),
+      entries: buildWorldEntryListItems(entries),
     };
   }
   if (name === "read_world_entry") {
-    const entry = await getWorldInfoEntry(requiredString(args, "entry_id"));
-    if (!entry) throw new Error("未找到世界书条目");
+    const reference = optionalString(args, "entry_id") ?? optionalString(args, "title") ?? optionalString(args, "name");
+    if (!reference) throw new Error("缺少参数 entry_id");
     const worldInfo = await getOrCreateWorldInfo(projectId);
-    if (entry.worldInfoId !== worldInfo.id) throw new Error("未找到世界书条目");
+    let entry = await getWorldInfoEntry(reference.trim());
+    if (!entry || entry.worldInfoId !== worldInfo.id) {
+      entry = resolveNamedRecord(await listWorldInfoEntries(worldInfo.id), reference, (item) => item.name, "世界书条目");
+    }
     const content = boundedToolText(entry.content);
     return { entry: { ...entry, content: content.text }, content_truncated: content.truncated };
   }
