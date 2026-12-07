@@ -2,7 +2,7 @@
 
 # OpenFicM
 
-**A local-first Android app for writing fiction on your phone**
+**A local-first Android app bringing desktop-grade Agent fiction writing to your phone**
 
 [![Release](https://img.shields.io/github/v/release/tioners/OpenFicM?label=release&color=2e7d5b)](https://github.com/tioners/OpenFicM/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/tioners/OpenFicM/total?color=2e7d5b)](https://github.com/tioners/OpenFicM/releases)
@@ -10,7 +10,7 @@
 [![ABI](https://img.shields.io/badge/ABI-arm64--v8a-blue)](https://github.com/tioners/OpenFicM/releases/latest)
 [![License](https://img.shields.io/badge/License-Apache--2.0-lightgrey)](LICENSE)
 
-[Download](#download) · [User guide (Chinese)](docs/USER_GUIDE.md) · [Changelog](docs/releases) · [Build from source](#build-from-source)
+[Download](#download--upgrade) · [Quick start](#quick-start) · [Core capabilities](#core-capabilities) · [User guide (Chinese)](docs/USER_GUIDE.md) · [Changelog](docs/releases) · [Build from source](#build-from-source)
 
 [简体中文](README.md)
 
@@ -18,127 +18,116 @@
 
 ---
 
-OpenFicM is an independent Android adaptation of [OpenFic](https://github.com/syrizelink/OpenFic), built with React Native, Expo SQLite, and an **on-device Agent runtime**. The installed APK needs no PC, FastAPI, Socket.IO, or Metro.
+OpenFicM is an independent Android adaptation of [OpenFic](https://github.com/syrizelink/OpenFic), built with React Native, Expo SQLite, on-device vector search, and an **on-device Agent runtime**. Once installed, it runs standalone with no PC, FastAPI, Socket.IO, or Metro server required.
 
-> This is an independently maintained derivative project, not an official OpenFic Android client. The interface and documentation are in Simplified Chinese.
+> This is an independently maintained derivative project, not an official OpenFic Android client. The app UI and documentation are in Simplified Chinese.
 
-## What it solves
+## Why OpenFicM
 
-Most mobile AI writing tools are chat wrappers: they generate text, but you have to keep track of your own characters, relationships, and world rules — and paste them back into the prompt yourself.
+Most mobile AI writing apps are chat wrappers: you still track chapters, characters, world lore, and outlines by hand and paste them into prompts every turn.
 
-OpenFicM ports the desktop Agent system to the phone. The agent reads your chapters, characters, and world entries, writes back to them under permissions you control, and can delegate to sub-agents. Your work stays on the device; the network is used only when you actually call a model.
+OpenFicM puts the full book data model and Agent toolset directly on your Android phone:
 
-## Download
+- **Local-first storage** — projects, volumes, chapters, character relationship graphs, world entries, three-level outline notes, style profiles, chat history, and Chinese semantic indexes all live in private app storage.
+- **Real Agent execution** — the assistant reads catalogs, inspects canon, searches locally or on the web, plans tasks, delegates to sub-agents, and writes back chapters and lore under your permission rules.
+- **Multi-kernel assistant** — choose **Native (default)**, **Codex**, or **AGY** per model.
+- **Network only when you call a model** — no relay backend of our own; API keys stay in Android SecureStore.
 
-Get the APK from [Releases](https://github.com/tioners/OpenFicM/releases/latest). Install over the previous version — do not uninstall first, that wipes local data.
+## Download & upgrade
 
-| | |
+Download the latest release APK (`OpenFicM-Android-<version>.apk`) from [Releases](https://github.com/tioners/OpenFicM/releases/latest). **Install over the previous version — do not uninstall first**, as uninstalling deletes local projects.
+
+| Item | Details |
 | --- | --- |
-| Requires | Android 9.0 or newer |
-| ABI | arm64-v8a only |
-| APK size | ~126 MB |
+| Minimum OS | Android 9.0 (`minSdk 28`) |
+| ABI | `arm64-v8a` only |
+| APK size | ~68 MB (models and runtime packs are fetched on demand) |
+| Package ID | `com.openfic.mobile` |
 | Signing certificate SHA-256 | `c5dd7c047dc88fdeee64bd4311cddbe7ebc3ba60ea1485670b7543870dddf863` |
 
-Download only from this project's Releases. A signature conflict means the installed package uses a different certificate.
+Download only from this repository's Releases. If Android reports a signature conflict, export a backup in Settings → General before replacing the package.
 
 ## Quick start
 
-1. **First launch** — tap the one-tap fetch button to download and verify Agents/Skills and the local retrieval models (~225 MB, from GitHub and Hugging Face).
-2. **Configure a model** — Settings → Models & Providers. Enter a Base URL and API Key, fetch the model list, then set a default model. OpenAI-compatible, Google Gemini, and Anthropic protocols are supported.
-3. **Start writing** — create a project on the shelf, then describe your task in the assistant.
+1. **Initialize runtime assets** — on first launch, tap the one-tap setup button to download and verify the base Agent/Skill catalog and local Chinese embedding/reranking models (~225 MB from GitHub and Hugging Face, verified by size and SHA-256).
+2. **Configure a provider and model** — open Settings → Models & Providers, enter your Base URL and API Key (**OpenAI-compatible Chat Completions / Responses**, **Google Gemini**, or **Anthropic**), fetch the model list, and pick a default model.
+3. **Optional kernel switch** — use the default **Native** kernel immediately, or assign **Codex** / **AGY** to specific models and fetch their incremental runtime packs on demand.
+4. **Create or import a book** — start a new project on the shelf or import an existing TXT / Markdown / EPUB novel with automatic chapter splitting.
 
 ## Core capabilities
 
-### A real agent, not a chat box
+### 1. Efficient on-device Agent runtime
 
-The agent activates Skills per task, calls local tools, reads the current project's data, delegates to sub-agents, and updates chapters, characters, and world entries under the permissions you set. A live trace shows every tool call and result.
+- **End-to-end toolset** — reads and edits chapters, manages volumes, characters, relationships, world entries, three-level notes, local semantic/full-text search, chat attachments, plans, optional web search/fetch, style guides, and sub-agent delegation with live execution traces.
+- **Cross-turn tool & skill memory** — persists compact tool digests and activated skills across turns and automatically invalidates cached chapter reads when you edit a chapter manually.
+- **Low-overhead lookups & pruning** — `list_chapters` and `list_world_entries` include non-whitespace character counts and bounded previews; chapters, characters, and world entries can be read directly by title/name; incremental oldest-first tool output pruning scales with your context window to prevent re-read loops.
+- **Configurable budget & LoopGuard** — default 24 tool iterations per turn (configurable 6–60 in Settings → Context) with repeated-call escalation and consecutive-error circuit breaking.
+- **Fine-grained permissions & sub-agent presets** — every tool supports `allow / ask / deny`, and delegate groups can be switched between `builtin`, `oh-story`, and `all`.
 
-Tool permissions have three levels: allow / ask every time / deny. Write-capable tools are best left on "ask".
+### 2. Multi-kernel assistant: Native / Codex / AGY
 
-### Somewhere to keep the outline
+- Bind **Native**, **Codex**, or **AGY** independently per model in Settings → Models & Providers.
+- Optional CLI runtime packs stay outside the APK and run inside private app storage after checksum verification.
+- Switching kernels inside the same session hands off intermediate turns automatically.
 
-Beyond chapters, characters, and world entries there is a fourth category: outlines, plot direction, foreshadowing lists — things that **haven't happened in the text yet**. Put them in the world entries and the agent treats them as established canon.
+### 3. Book knowledge base & local retrieval
 
-Notes attach to the book's existing structure at three levels: whole book for the overall outline, volume for that volume's arc and foreshadowing, chapter for what a specific chapter must achieve. Notes can move between levels. Deleting a chapter or volume asks whether to keep or remove its notes; keeping them promotes them one level up.
+- **Three-level notes** (Book / Volume / Chapter) keep outlines, arcs, and foreshadowing separate from established world canon, with cross-level moves and promote-on-delete protection.
+- **Character relationship graph & consistency checks** track character links and flag potential canon updates after chapter edits.
+- **On-device Chinese semantic search** runs `bge-small-zh-v1.5` and `bge-reranker-base` on CPU without an external vector database, paired with optional user-configured web search providers and chat attachments (TXT / Markdown / DOCX / EPUB).
 
-The agent can read and write notes, but only note titles go into the prompt — content is fetched on demand, so a large note collection does not slow down every turn.
-
-### Style pipeline
+### 4. Style pipeline: reference distillation & author evolution
 
 | Concept | Source | Scope |
 | --- | --- | --- |
-| Reference book | TXT / Markdown / EPUB you import | Global library |
-| Reference style | Constraints distilled from a reference book | Across projects |
-| Author style | Learned from the diff between AI draft and your final edit | Current project only |
+| Reference book | Imported TXT / Markdown / EPUB (UTF-8 / UTF-16 / GBK) | Global library |
+| Reference style | Actionable constraints distilled in background rounds (24 chapters/round) | Shared across projects |
+| Author style | Learned from diffs between AI drafts and your final edits | Versioned per project |
 
-Reference-style distillation runs in **repeatable rounds**: each round reads 24 consecutive chapters, and tapping again advances forward through the book, merging new evidence into the existing guide rather than starting over. The full novel is never uploaded — only the current window's samples.
+### 5. Mobile-first editing & full data ownership
 
-Author style works the other way: the agent writes a chapter, you edit it your way, and the model compares the two versions to extract your personal voice.
+- Preview-first chapter editor with autosave, prev/next chapter navigation, keyboard avoidance, iOS-inspired card layout, and light/dark theme support.
+- Per-project isolated sessions, count- or token-based context retention with optional auto-summarization, message editing & re-run, and persistent retry with raw error details.
+- Full local backup & restore, novel import, and Markdown/JSON export via the Android share sheet.
 
-### Local first
+## Security & privacy boundaries
 
-Projects, chapters, characters, world entries, chat history, style versions, and the search index all live in the app's private directory. API keys are stored in Android SecureStore, never in SQLite. Chinese embedding and reranking models run on the phone's CPU, so semantic search needs no external vector database.
-
-Only when you initiate a model request does the app send the context needed for that task to the provider you configured.
-
-### Mobile-shaped editing
-
-Chapters open in preview mode to avoid mis-taps; tap edit to type. Autosave, background save, and keyboard avoidance are built in. Export a chapter, a volume, or the whole novel as Markdown through the Android share sheet.
-
-The assistant supports multiple sessions, per-session model selection, editing past messages to re-run, and persistent retry with expandable raw error details.
-
-## Security and privacy boundaries
-
-- API keys live in Android SecureStore, not in plaintext SQLite.
-- The APK ships no GGUF models, Agents/Skills, or catalogs; they are fetched on first launch from pinned sources and verified by size and SHA-256.
-- Remote content is read from an allowlist of Markdown files pinned to immutable commits. Remote hooks, scripts, and Git configuration are never executed.
-- HTTP Base URLs are allowed so self-hosted providers work; prefer HTTPS across networks.
-- Uninstalling deletes local data. There is no cloud sync.
+- API keys are stored in Android SecureStore, never in plaintext SQLite.
+- The APK bundles no GGUF models, Agent/Skill packs, or CLI runtimes; external assets are downloaded on demand and verified by size and SHA-256.
+- Remote `oh-story` and `Lorn` resources read allowlisted Markdown files pinned to immutable commits; remote scripts, hooks, and Git configs are never executed.
+- HTTP Base URLs are permitted for self-hosted/LAN providers; prefer HTTPS over public networks.
+- There is no cloud sync — uninstalling removes all local data.
 
 ## Build from source
 
-Requires Node.js 22, Java 17, the Android SDK, and PowerShell.
+Requires Node.js 22, Java 17, Android SDK, and PowerShell:
 
 ~~~powershell
 cd mobile-rn
 npm ci
 npm run type-check
+npm run test:harness
 powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1
 ~~~
 
-For local testing use `npm run android:apk:debug`, which produces a `standalone` APK with bundled JS and a debug certificate. **Never publish that build.**
-
-<details>
-<summary>Release signing and key rotation</summary>
-
-Release builds require four environment variables: `OPENFICM_RELEASE_STORE_FILE`, `OPENFICM_RELEASE_STORE_PASSWORD`, `OPENFICM_RELEASE_KEY_ALIAS`, `OPENFICM_RELEASE_KEY_PASSWORD`. Without all four, `app/build.gradle` refuses `assembleRelease` — a deliberate guard against shipping a debug-signed build.
-
-The build script clears the generated `android/app/build` directory first and rejects any GGUF entry before copying artifacts, so stale incremental resources cannot re-enter the APK.
-
-Key rotation additionally requires the previous signer's `OPENFICM_RELEASE_LEGACY_STORE_FILE`, `OPENFICM_RELEASE_LEGACY_STORE_PASSWORD`, `OPENFICM_RELEASE_LEGACY_KEY_ALIAS`, and `OPENFICM_RELEASE_LEGACY_KEY_PASSWORD` alongside `OPENFICM_RELEASE_LINEAGE_FILE`. Unset the lineage variable when no legacy signer is configured.
-
-GGUF files, APKs, signing material, and local.properties stay out of Git. Pinned sources and hashes are in `mobile-rn/src/settings/remote-resources.ts`.
-
-Output: `OpenFicM-Android-<version>.apk`
-
-</details>
+For local testing use `npm run android:apk:debug` (debug-signed standalone APK, **never publish**). Release builds require `OPENFICM_RELEASE_STORE_FILE`, `OPENFICM_RELEASE_STORE_PASSWORD`, `OPENFICM_RELEASE_KEY_ALIAS`, and `OPENFICM_RELEASE_KEY_PASSWORD` and reject any bundled `.gguf` files.
 
 ## Repository layout
 
 | Path | Purpose |
 | --- | --- |
-| `mobile-rn` | The OpenFicM Android app |
-| `docs` | User guide, release notes, project handover record |
-| `backend`, `frontend`, `desktop` | Retained OpenFic upstream sources and compatibility fixes |
+| `mobile-rn` | OpenFicM React Native Android app and regression tests |
+| `docs` | User guide, release notes, and project handover records |
+| `backend`, `frontend`, `desktop` | Retained upstream OpenFic sources |
 | `THIRD_PARTY_NOTICES.md` | Third-party project, content, and model notices |
 
 ## Credits
 
-- [syrizelink/OpenFic](https://github.com/syrizelink/OpenFic) — original project, product design, and desktop Agent system, Apache-2.0
-- [worldwonderer/oh-story-claudecode](https://github.com/worldwonderer/oh-story-claudecode) — writing Skills and sub-agent content, MIT
-- [lornshrimp/Lorn.NovelWriteSkills](https://github.com/lornshrimp/Lorn.NovelWriteSkills) — reference-style distillation method and allowlisted material; the pinned upstream commit declares no license at the repository root, see the third-party notices
-- [BAAI/bge-small-zh-v1.5](https://huggingface.co/BAAI/bge-small-zh-v1.5) and [BAAI/bge-reranker-base](https://huggingface.co/BAAI/bge-reranker-base) — local retrieval models
+- [syrizelink/OpenFic](https://github.com/syrizelink/OpenFic) — original project, product design, and desktop Agent architecture (Apache-2.0)
+- [zenstory-ai/oh-story-claudecode](https://github.com/zenstory-ai/oh-story-claudecode) — writing Skills and sub-agent templates (MIT)
+- [lornshrimp/Lorn.NovelWriteSkills](https://github.com/lornshrimp/Lorn.NovelWriteSkills) — reference-style distillation methodology and allowlisted materials (see third-party notices)
+- [BAAI/bge-small-zh-v1.5](https://huggingface.co/BAAI/bge-small-zh-v1.5) & [BAAI/bge-reranker-base](https://huggingface.co/BAAI/bge-reranker-base) — on-device semantic retrieval and reranking models
 
 ## License
 
-Project code is released under the [Apache License 2.0](LICENSE). Third-party content remains under its own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Project code is licensed under [Apache License 2.0](LICENSE). Third-party content and models remain under their respective licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

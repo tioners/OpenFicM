@@ -2,7 +2,7 @@
 
 # OpenFicM
 
-**在手机上完成小说创作的本地优先 Android 应用**
+**把桌面级小说 Agent 创作工作流装进手机的本地优先 Android 应用**
 
 [![Release](https://img.shields.io/github/v/release/tioners/OpenFicM?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=2e7d5b)](https://github.com/tioners/OpenFicM/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/tioners/OpenFicM/total?label=%E4%B8%8B%E8%BD%BD%E9%87%8F&color=2e7d5b)](https://github.com/tioners/OpenFicM/releases)
@@ -10,7 +10,7 @@
 [![ABI](https://img.shields.io/badge/ABI-arm64--v8a-blue)](https://github.com/tioners/OpenFicM/releases/latest)
 [![License](https://img.shields.io/badge/License-Apache--2.0-lightgrey)](LICENSE)
 
-[下载安装](#下载) · [使用说明](docs/USER_GUIDE.md) · [更新日志](docs/releases) · [从源码构建](#从源码构建)
+[下载安装](#下载与升级) · [快速上手](#快速上手) · [核心能力](#核心能力) · [使用说明](docs/USER_GUIDE.md) · [更新日志](docs/releases) · [从源码构建](#从源码构建)
 
 [English](README_EN.md)
 
@@ -18,172 +18,180 @@
 
 ---
 
-OpenFicM 是基于 [OpenFic](https://github.com/syrizelink/OpenFic) 重构的 Android 小说创作应用，使用 React Native、Expo SQLite 和**运行在手机上的 Agent 运行时**。安装后不需要电脑、FastAPI、Socket.IO 或 Metro。
+OpenFicM 是基于 [OpenFic](https://github.com/syrizelink/OpenFic) 独立重构的 Android 小说创作应用。它基于 React Native、Expo SQLite、端侧向量检索与**运行在手机上的 Agent 运行时**构建，安装即用，不依赖电脑、FastAPI、Socket.IO 或 Metro 服务。
 
-> 本项目是独立维护的衍生项目，并非 OpenFic 官方 Android 客户端。
+> 本项目为独立维护的衍生项目，并非 OpenFic 官方 Android 客户端。
 
-## 它解决什么问题
+## 为什么做 OpenFicM
 
-手机上的 AI 写作工具大多是套壳聊天窗口：能生成文字，但作品资料、角色关系、世界设定都得你自己记着，再手动粘回提示词里。
+手机上大多数 AI 写作工具本质上只是聊天框：章节结构、人物关系、世界设定、大纲伏笔都得作者自己维护，每次写新章都要反复复制粘贴上下文。
 
-OpenFicM 把桌面端那套 Agent 体系整个搬到了手机上——智能体能读取你的章节、角色和世界书，能按权限直接写回去，还能委派子智能体分工。作品数据全部留在手机，只有真正调用模型时才联网。
+OpenFicM 把完整的作品数据模型和 Agent 工具链都搬到了手机本地：
 
-## 下载
+- **资料在本地**：书架、卷章、角色与关系图谱、世界书、三级大纲笔记、文风库、会话记录和中文语义索引全部保存在手机应用私有目录。
+- **Agent 真能干活**：助手可以直接读目录、查设定、检原文、调联网搜索、拆任务计划、委派子智能体，并在你授权后直接写回章节与设定。
+- **多内核可选**：按模型自由切换 **原版内核（默认）**、**Codex 内核** 或 **AGY 内核**，适配不同模型和供应商习惯。
+- **只在调用模型时联网**：作品数据不经过任何第三方中间服务器，API Key 保存在 Android SecureStore。
 
-前往 [Releases](https://github.com/tioners/OpenFicM/releases/latest) 下载 APK，直接安装即可，升级时覆盖安装、不要卸载。
+## 下载与升级
 
-| | |
+前往 [Releases](https://github.com/tioners/OpenFicM/releases/latest) 下载最新正式版 APK（`OpenFicM-Android-<version>.apk`）。**升级时直接覆盖安装即可，切勿先卸载**——卸载会清除手机上的本地作品数据。
+
+| 项目 | 说明 |
 | --- | --- |
-| 系统要求 | Android 9.0 及以上 |
-| 架构 | 仅 arm64-v8a（主流 64 位手机） |
-| 安装包体积 | 约 126 MB |
-| 签名证书 SHA-256 | `c5dd7c047dc88fdeee64bd4311cddbe7ebc3ba60ea1485670b7543870dddf863` |
+| 系统要求 | Android 9.0 及以上（`minSdk 28`） |
+| 支持架构 | 仅 `arm64-v8a`（主流 64 位 Android 设备） |
+| 安装包体积 | 约 68 MB（模型与扩展资源首次启动按需拉取） |
+| 应用包名 | `com.openfic.mobile` |
+| 正式签名证书 SHA-256 | `c5dd7c047dc88fdeee64bd4311cddbe7ebc3ba60ea1485670b7543870dddf863` |
 
-只从本项目 Releases 下载。提示签名冲突通常说明装的不是同一证书的包；卸载会清除本地作品，处理前先导出。
+请只从本仓库 Releases 下载安装包。若安装时提示签名冲突，说明手机上安装的是不同证书签名的包；处理前请先在“设置 → 通用”导出整库备份。
 
 ## 快速上手
 
-1. **首次启动**：点"一键拉取并预热"，下载并校验 Agent/Skill 和本地检索模型（约 225 MB，来自 GitHub 和 Hugging Face）。
-2. **配置模型**：设置 → 模型与供应商，填 Base URL 和 API Key，获取模型列表后设为默认模型。支持 OpenAI-compatible、Google Gemini、Anthropic 三种协议。
-3. **开始写**：书架新建作品 → 助手里描述你的创作任务。
+1. **初始化运行资源**：首次启动点击“一键拉取并预热”，从 GitHub 与 Hugging Face 拉取并校验基础 Agent/Skill 目录和本地中文嵌入/重排模型（约 225 MB，校验大小与 SHA-256）。
+2. **配置模型与供应商**：进入“设置 → 模型与供应商”，填写 Base URL 与 API Key，支持 **OpenAI-compatible（Chat Completions / Responses）**、**Google Gemini**、**Anthropic** 三类协议；点击获取模型列表即可一键添加，并设为默认模型。
+3. **可选切换助手内核**：默认使用**原版内核**即可直接开写；如需为某个模型启用 **Codex** 或 **AGY** 内核，可在对应模型项里切换并按需下载对应运行包。
+4. **新建或导入作品**：在书架新建作品，或直接导入已有 TXT / Markdown / EPUB 小说自动分章，进入助手页开始协作创作。
 
-完整步骤见 [Android 使用说明](docs/USER_GUIDE.md)。
+详细操作与故障排查见 [Android 使用说明](docs/USER_GUIDE.md)。
 
 ## 核心能力
 
-### 真正的 Agent，不是聊天框
+### 1. 高效的手机端 Agent 运行时（含跨轮记忆与防空转）
 
-智能体可以按任务激活 Skill、调用本地工具、读取当前作品资料、委派子智能体，并按你设定的权限更新章节、角色和世界书。执行过程有实时 trace，能看到每一步调用了什么工具、返回了什么。
+- **完整工具闭环**：支持读写章节、卷管理、角色与关系图谱、世界书、三级笔记、语义/全文检索、附件分段读取、任务计划、联网搜索与网页抓取、文风切换和子智能体委派；执行过程以实时 Trace 展示每一步工具调用与耗时。
+- **跨轮工具与技能记忆**：每轮结束后持久化精简工具摘要与已激活技能，后续轮次自动复用上下文，外部手动修改章节时自动失效提醒，告别每轮“失忆重查”。
+- **省轮次设计**：`list_chapters` / `list_world_entries` 直接携带字符字数与预览；章节、角色、世界书支持按名称/标题直读；工具结果按上下文窗口动态增量裁剪，避免旧资料被过早清空诱发反复重读。
+- **可控预算与防死循环（LoopGuard）**：单次最大工具轮数默认 24 轮（可在“设置 → 上下文”调整为 6-60 轮），自动识别同参数只读重复调用与连续报错并分级拦截/熔断。
+- **细粒度权限与分组委派**：每项工具均支持 `允许 / 每次询问 / 禁止` 三档权限（写入类建议保持“每次询问”）；支持在“设置 → 智能体”按 **内置 / oh-story / 全部** 切换可委派子智能体分组，减少重叠委派。
 
-工具权限三档可调：允许 / 每次询问 / 禁止。建议写入类工具设为"每次询问"。
+### 2. 多内核创作助手：原版 / Codex / AGY
 
-### 大纲有地方放
+- **按模型独立绑定内核**：可在“设置 → 模型与供应商”中为每个模型分别指定 **原版内核**、**Codex 内核** 或 **AGY 内核**。
+- **增量运行包**：Codex 与 AGY 运行包不内置于 APK，按需下载并校验后运行在应用私有目录，不影响安装包体积与默认原版体验。
+- **跨内核无缝衔接**：同一会话切换不同内核继续对话时，自动补齐中间新增轮次；遇到上游瞬时 502/503 等网络波动时支持安全重发。
 
-章节、角色、世界书之外还有一类内容：大纲、剧情走向、伏笔清单——它们**还没在正文里发生**。塞进世界书会被 Agent 当成既定设定，后续创作直接拿来用。
+### 3. 作品资料库：卷章、角色关系、世界书与三级笔记
 
-笔记按作品已有的结构分三级：整书放全书大纲和主线，卷放本卷走向和伏笔，章放这一章要达成什么。可以跨级移动——一条本来只影响单章的备忘，发现整卷都要用时提升为卷级即可。删除章节或卷时会问你笔记是保留还是一并删除，选保留就自动上浮到上一级。
+- **清晰区分“已发生”与“待发生”**：正文、角色库、世界书记录已确立的既定设定；**三级笔记**（整书 / 卷 / 章）专门承载总纲、卷纲、单章目标与伏笔清单。笔记支持跨级移动，删章/删卷时可选择保留并自动上浮到上一级。
+- **角色关系图谱与一致性检查**：支持记录角色之间的关系网；章节变动后可在助手流程中提示核对角色与世界书设定一致性。
+- **端侧语义检索 + 可选联网搜索**：本地基于 `bge-small-zh-v1.5` 与 `bge-reranker-base` 在手机 CPU 上完成中文嵌入与重排，无需外接向量库；同时支持配置自定义联网搜索服务商与网页正文读取。
+- **对话附件读取**：支持在助手会话中附加 TXT / Markdown / DOCX / EPUB 参考资料（单文件上限 10 MB），按需分段读取。
 
-Agent 能读写笔记，但提示词里只带标题，需要正文时才读取，所以笔记多了不会拖慢每次对话。
-
-### 文风闭环
+### 4. 文风闭环：参考文风蒸馏 + 作者文风进化
 
 | 概念 | 来源 | 作用范围 |
 | --- | --- | --- |
-| 参考书 | 你导入的 TXT / Markdown / EPUB | 全局书库 |
-| 参考文风 | 从参考书蒸馏出的可执行写作约束 | 可跨作品 |
-| 作者文风 | 从 AI 原稿与你的定稿差异中学习 | 仅当前作品 |
+| 参考书 | 本地导入的 TXT / Markdown / EPUB（支持 UTF-8 / UTF-16 / GBK） | 全局文风书库 |
+| 参考文风 | 按 Lorn 方法从参考书分轮抽样蒸馏出的可执行写作约束 | 跨作品复用 |
+| 作者文风 | 对比“AI 原稿”与“作者定稿”的真实修改差异提炼出的个人笔法 | 当前作品按版本演进 |
 
-参考文风支持**多轮继续蒸馏**：每轮读取连续 24 章，反复点击会向后随机推进、逐步铺满全书，新证据持续并入**同一份**参考文风——每本参考书只有一份，不会蒸一轮多出一个 V2/V3。完整小说不会上传，只发送当前窗口的样本。
+- **后台增量蒸馏**：每轮读取连续 24 章并支持多轮向后推进、断点续跑；同一本参考书始终就地演进为一份文风指南，不会只传整书原文。
+- **写作页与助手页统一选择**：生成正文前按需注入所选文风，修改定稿后可随时进化作者文风。
 
-作者文风则相反——它从你的实际修改里学。Agent 写完一章后你照自己习惯改，改完点"进化作者文风"，模型对比两版差异提炼出你的个人风格。
+### 5. 为手机打磨的阅读、写作与数据掌控
 
-### 本地优先
+- **防误触移动端体验**：iOS 风格分组卡片与深浅色主题自适应；章节默认预览模式防误触、点击进入编辑、支持上下章快速切换、自动保存与键盘避让。
+- **完整会话控制**：作品级会话隔离、按会话切模型、上下文支持按消息条数或 Token 上限保留（超限时可选丢弃或自动摘要）、历史消息编辑重跑、失败任务持久化重试与原始错误展开。
+- **数据完全归你**：支持导入整本小说、导出单章 / 单卷 / 整本 Markdown、单条或批量导出角色与世界书（JSON / Markdown），以及整库备份与恢复。
 
-作品、章节、角色、世界书、聊天记录、文风版本和检索索引全部保存在应用私有目录。API Key 存在 Android SecureStore，不写入 SQLite。中文嵌入和重排模型在手机 CPU 上运行，语义检索不需要外部向量数据库。
-
-只有你主动发起模型请求时，才会把完成当前任务所需的上下文发给你自己配置的供应商。
-
-### 移动端交互
-
-章节默认预览模式避免误触，点编辑才进入输入框；自动保存、后台保存、输入法避让；卷章目录按卷分组；导出章节 / 卷 / 整本为 Markdown，通过系统分享面板交给文件管理器。
-
-助手支持多会话、按会话切换模型、编辑历史发言重跑、失败任务持久化重试并可展开原始错误详情。
-
-## 完整功能
+## 完整功能一览
 
 <details>
-<summary>展开查看</summary>
+<summary>展开查看全部模块</summary>
 
 **书架与写作**
 
-- 本地书架，卷分类，章节新建、重命名、删除
-- 预览优先、自动保存、后台保存、输入法避让
-- 章节 / 当前卷 / 整本导出为 Markdown，经系统分享面板保存
+- 本地作品管理：新建、重命名、删除、导入 TXT/Markdown/EPUB 自动分卷分章
+- 卷章目录管理：分卷整理、新建/重命名/删除、章节跨卷移动
+- 预览优先编辑器：自动保存、后台保存、上下章导航、Markdown 导出与系统分享
 
-**助手与 Agent**
+**助手与多内核运行时**
 
-- 作品隔离的会话，按会话切换模型
-- 结构化提问、实时 trace、工具权限审批
-- 子智能体委派，由模型按任务判断是否需要
-- 一次对话共享 24 次模型请求预算，避免打满中转站限流
-- 失败任务持久化重试、历史发言编辑重跑、完成消息复制与重新生成
+- 作品级多会话、按会话切模型、历史消息编辑重跑、失败任务重试与错误详情
+- Markdown 渲染回复（标题、列表、表格、代码块、引用）、结构化提问、实时工具 Trace
+- 跨轮工具与技能记忆、列表元数据字数预览、按名直读、动态增量工具裁剪
+- 可调单次迭代上限（6-60 轮）、LoopGuard 死循环防护、子智能体分组开关
+- 原版 / Codex / AGY 三内核按模型切换与跨内核对话衔接
+- 对话附件上传与分段读取、任务计划（`write_plan`）
 
-**资料与检索**
+**设定、笔记与检索**
 
-- 本地角色库、世界书，支持单条或批量导出为 JSON / Markdown
-- 三级笔记（整书 / 卷 / 章），可跨级移动，删除容器时可选保留或一并删除
-- 全文搜索 + 中文嵌入语义索引 + 重排精排
-- 章节变化后的角色与世界书一致性检查
+- 角色库、角色关系图谱、世界书（支持 JSON / Markdown 导出）
+- 三级笔记（整书 / 卷 / 章）与笔记分类，支持跨级移动与删除上浮保留
+- 本地全文检索 + CPU 端中文语义嵌入与重排索引
+- 自定义联网搜索服务商 + 安全边界受控的网页读取
 
 **文风系统**
 
-- TXT / Markdown / EPUB 导入，兼容 UTF-8、UTF-16、GB18030/GBK
-- 按 Lorn 方法蒸馏参考文风，支持多轮继续蒸馏与断点续跑
-- AI 原稿与作者定稿关联，作品级作者文风版本进化
-- 助手页与写作页动态选择并注入文风
+- 全局参考书库、多轮后台蒸馏与断点续跑、覆盖进度追踪
+- AI 原稿快照与作者定稿对比、作品级作者文风版本进化
 
-**模型与设置**
+**协议、设置与数据安全**
 
-- OpenAI-compatible / Google Gemini / Anthropic 三种协议
-- 从供应商 API 获取模型列表，支持按名称或 ID 搜索
-- 输出截断检测：思考型模型撞上限时明确提示调高最大输出 Token
-- Gemini functionDeclaration 参数 schema 兼容修复
-- 通用、连接、索引、上下文、工具权限、规则、技能、智能体、高级九类设置
-- 高级设置内可检查应用更新和 oh-story 内容包更新
+- OpenAI-compatible（Chat Completions & Responses）、Google Gemini、Anthropic 全协议支持
+- 完整保留思考型模型 `reasoning_content` / `reasoning` / `thought_signature` 与输出截断检测
+- 通用、连接、索引、上下文、工具权限、规则、技能、智能体、高级九大设置分区
+- 应用内整库备份与恢复、应用更新检查、`oh-story-claudecode` 内容包更新
 
 </details>
 
 ## 安全与隐私边界
 
-- API Key 存 Android SecureStore，不以明文写入 SQLite。
-- APK 不内置 GGUF 模型、Agent/Skill 或 catalog；首次启动从固定来源拉取并校验大小与 SHA-256。
-- 远程内容只按白名单读取 Markdown，绑定不可变提交；远程 Hook、脚本和 Git 配置不会执行。
-- 为兼容自建本地供应商，应用允许 HTTP Base URL；跨网络使用请优先配置 HTTPS。
-- 卸载会删除本地数据，当前没有云同步。
+- **凭据隔离**：所有模型与搜索 API Key 均存储在 Android SecureStore，不以明文写入 SQLite。
+- **运行资源可校验**：APK 不内置 GGUF 模型、Agent/Skill 目录或 CLI 运行包；按需从固定来源下载并校验文件大小与 SHA-256。
+- **远程内容白名单**：`oh-story` 与 `Lorn` 资料只按白名单读取 Markdown 并绑定不可变提交 SHA，绝不执行远程脚本、Hook 或 Git 配置。
+- **网络传输**：为兼容本地或局域网自建模型服务，允许 HTTP Base URL；跨公网访问强烈建议使用 HTTPS。
+- **本地存储提醒**：应用无云端同步，卸载会删除全部本地作品，重要创作请定期在“设置 → 通用”备份或导出 Markdown。
 
 ## 从源码构建
 
-需要 Node.js 22、Java 17、Android SDK 和 PowerShell。
+需要 Node.js 22、Java 17、Android SDK 和 PowerShell：
 
 ~~~powershell
 cd mobile-rn
 npm ci
 npm run type-check
+npm run test:harness
 powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1
 ~~~
 
-本地测试用 `npm run android:apk:debug`，生成内置 JS、无需 Metro 的 `standalone` APK，使用调试证书，**禁止用于正式发布**。
+本地真机测试可使用 `npm run android:apk:debug`，生成内置 JS、无需 Metro 的 `standalone` 调试签名包（**禁止用于正式发布**）。
 
 <details>
-<summary>正式签名与密钥轮换</summary>
+<summary>正式签名与密钥轮换说明</summary>
 
-Release 构建必须提供四个环境变量：`OPENFICM_RELEASE_STORE_FILE`、`OPENFICM_RELEASE_STORE_PASSWORD`、`OPENFICM_RELEASE_KEY_ALIAS`、`OPENFICM_RELEASE_KEY_PASSWORD`。缺任一项时 `app/build.gradle` 会拒绝 `assembleRelease`，这是防止误用调试证书发布的有意保护。
+Release 构建要求配置以下四个环境变量：
 
-构建脚本会先清理 `android/app/build` 生成目录，并在复制产物前拒绝任何 GGUF 条目，防止旧增量资源重新进入 APK。
+- `OPENFICM_RELEASE_STORE_FILE`
+- `OPENFICM_RELEASE_STORE_PASSWORD`
+- `OPENFICM_RELEASE_KEY_ALIAS`
+- `OPENFICM_RELEASE_KEY_PASSWORD`
 
-密钥轮换时除 `OPENFICM_RELEASE_LINEAGE_FILE` 外，还必须提供旧签名者的 `OPENFICM_RELEASE_LEGACY_STORE_FILE`、`OPENFICM_RELEASE_LEGACY_STORE_PASSWORD`、`OPENFICM_RELEASE_LEGACY_KEY_ALIAS` 和 `OPENFICM_RELEASE_LEGACY_KEY_PASSWORD`。脚本会用 lineage 中的旧、新签名者写入并验证签名继承链；没有旧签名者配置时应取消设置 lineage 变量。
+缺少任一项时 `android/app/build.gradle` 会主动拒绝 `assembleRelease`，防止误用调试证书发布。`scripts/build-release.ps1` 会先清理 `android/app/build`，并在输出前检查 APK 不包含任何 `.gguf` 条目。
 
-GGUF、APK、签名文件和 local.properties 不进入 Git 仓库。所有固定来源和哈希值见 `mobile-rn/src/settings/remote-resources.ts`。
+如进行签名密钥轮换，除 `OPENFICM_RELEASE_LINEAGE_FILE` 外，还需同时提供旧签名者的四项 `OPENFICM_RELEASE_LEGACY_*` 环境变量。
 
-APK 输出位置：`OpenFicM-Android-<version>.apk`
+GGUF、APK、签名密钥与 `local.properties` 均不入库；全部固定资源地址与校验值见 `mobile-rn/src/settings/remote-resources.ts`。构建产物输出为仓库根目录下的 `OpenFicM-Android-<version>.apk`。
 
 </details>
 
-## 目录结构
+## 仓库目录
 
 | 路径 | 说明 |
 | --- | --- |
-| `mobile-rn` | OpenFicM Android 应用 |
-| `docs` | 使用说明、版本说明、项目交接记录 |
-| `backend`、`frontend`、`desktop` | 保留的 OpenFic 上游源码与兼容修复，便于追踪来源 |
-| `THIRD_PARTY_NOTICES.md` | 第三方项目、内容和模型声明 |
+| `mobile-rn` | OpenFicM React Native Android 应用源码与回归测试 |
+| `docs` | 使用说明、各版本发布说明与项目交接文档 |
+| `backend`、`frontend`、`desktop` | 保留的上游 OpenFic 源码与参考记录 |
+| `THIRD_PARTY_NOTICES.md` | 第三方项目、内容包与开源模型声明 |
 
 ## 鸣谢
 
-- [syrizelink/OpenFic](https://github.com/syrizelink/OpenFic) — 原项目、产品设计和桌面端 Agent 体系，Apache-2.0
-- [worldwonderer/oh-story-claudecode](https://github.com/worldwonderer/oh-story-claudecode) — 写作 Skill 与子智能体内容来源，MIT
-- [lornshrimp/Lorn.NovelWriteSkills](https://github.com/lornshrimp/Lorn.NovelWriteSkills) — 参考文风蒸馏方法与白名单资料来源；上游固定提交的仓库根目录未声明许可证，详见第三方声明
-- [BAAI/bge-small-zh-v1.5](https://huggingface.co/BAAI/bge-small-zh-v1.5) 与 [BAAI/bge-reranker-base](https://huggingface.co/BAAI/bge-reranker-base) — 本地检索模型
+- [syrizelink/OpenFic](https://github.com/syrizelink/OpenFic) — 原项目、产品设计与桌面端 Agent 体系（Apache-2.0）
+- [zenstory-ai/oh-story-claudecode](https://github.com/zenstory-ai/oh-story-claudecode) — 写作 Skill 与子智能体内容来源（MIT）
+- [lornshrimp/Lorn.NovelWriteSkills](https://github.com/lornshrimp/Lorn.NovelWriteSkills) — 参考文风蒸馏方法与白名单资料来源（详见第三方声明）
+- [BAAI/bge-small-zh-v1.5](https://huggingface.co/BAAI/bge-small-zh-v1.5) 与 [BAAI/bge-reranker-base](https://huggingface.co/BAAI/bge-reranker-base) — 端侧中文语义检索与重排模型
 
 ## 社区
 
@@ -191,4 +199,4 @@ APK 输出位置：`OpenFicM-Android-<version>.apk`
 
 ## 许可证
 
-项目代码按 [Apache License 2.0](LICENSE) 发布。第三方内容继续适用各自许可证，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+项目代码按 [Apache License 2.0](LICENSE) 发布。第三方内容与模型继续适用各自许可证，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
