@@ -1,5 +1,4 @@
 import * as Clipboard from "expo-clipboard";
-import { CliExperimentalNotice } from "@/components/cli-experimental-notice";
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Alert, AppState, Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { Button, ErrorNotice, SheetBackdrop } from "@/components/ui";
@@ -56,11 +55,10 @@ export function HarnessStatusPanel() {
       : "下载基于官方开源 Codex 编译的 Android ARM64 运行包，在 APP 内校验、解包后启用，不弹系统安装界面。保留许可说明；建议使用 Wi-Fi 并预留至少 1 GB 空间。",
     [{ text: "取消", style: "cancel" }, { text: "获取并启用", onPress: () => void act(kernel, "install") }],
   );
-  return <>
-    <CliExperimentalNotice />
+  return (
     <View style={styles.panel}>
-      <Text style={styles.title}>三个创作助手内核</Text>
-      <Text style={styles.hint}>在每个模型的“助手内核”中自行选择：原版（默认）、Codex 或 AGY。原版无需下载；两个 CLI 以增量运行包按需获取，在 APP 内解包并本地运行，不依赖电脑或远程服务，不自动换内核。</Text>
+      <Text style={styles.title}>创作助手内核</Text>
+      <Text style={styles.hint}>可在每个模型的“助手内核”里切换原版（默认）、Codex 或 AGY。原版开箱即用；Codex 与 AGY 运行包按需下载，仅在当前设备本地运行，不会自动切换内核。</Text>
       <View style={styles.statusRow}>
         <Text style={styles.optionTitle}>{ASSISTANT_KERNEL_LABELS.native}</Text>
         <Text style={styles.hint}>随应用提供 · 默认可用 · 配置模型后即可创作</Text>
@@ -73,7 +71,7 @@ export function HarnessStatusPanel() {
           {status?.lastInstallMessage ? <Text style={styles.hint}>{status.lastInstallMessage}</Text> : null}
           {updates[kernel] ? <Text style={styles.hint}>{updates[kernel]}</Text> : null}
           {progress?.kernel === kernel ? <Text accessibilityLiveRegion="polite" style={styles.hint}>{progress.message}{progress.percent >= 0 ? ` · ${progress.percent}%` : ""}</Text> : null}
-          {status?.legacyPreparedVersion ? <Text style={styles.hint}>找到 beta.3 缓存 · {status.legacyPreparedVersion} · 可免下载导入，不安装 APK</Text> : null}
+          {status?.legacyPreparedVersion ? <Text style={styles.hint}>发现已下载缓存 · {status.legacyPreparedVersion} · 可免下载直接导入</Text> : null}
           <View style={styles.actions}>
             {status?.legacyPreparedVersion ? <Button label="导入上次下载（免下载）" disabled={busy !== null} onPress={() => void act(kernel, "import")} /> : null}
             {status?.installDetails ? <Button label="复制内核错误详情" onPress={() => void Clipboard.setStringAsync(status.installDetails ?? "").then(() => Alert.alert("已复制", "可将加载错误和设备版本发给开发者；不包含模型 API Key。")).catch(e => setError(e instanceof Error ? e.message : "复制失败"))} /> : null}
@@ -83,12 +81,12 @@ export function HarnessStatusPanel() {
           </View>
         </View>;
       })}
-      <Text style={styles.hint}>无需允许安装未知应用，不生成或安装组件 APK。下载后校验并在 APP 私有目录启用；Android 10+ 通过系统 linker 加载，只读运行包不直接 exec。beta.3 的已下载缓存可导入。仅支持 Android ARM64，加载兼容性待用户反馈，不保证商店审核适用。oh-story 使用已启用技能；启动探测不等于模型 API 测试。</Text>
+      <Text style={styles.hint}>仅支持 Android ARM64，运行包校验后保存在应用私有目录；启动探测不等于模型 API 测试。</Text>
       {busy ? <Button label="取消获取 / 检查" onPress={() => void cancelRuntimeInstall().catch(e => setError(e instanceof Error ? e.message : "取消失败"))} /> : null}
       {error ? <ErrorNotice message={error} /> : null}
       <Button label="重新探测内核" onPress={() => void refresh()} loading={loading} disabled={busy !== null} />
     </View>
-  </>;
+  );
 }
 
 export function ModelKernelPicker({ model, provider, onClose, onSaved }: { model: Model | null; provider: Provider | null; onClose(): void; onSaved(): void }) {

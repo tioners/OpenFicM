@@ -18,8 +18,6 @@
 
 ---
 
-> **This branch is a separate CLI-spliced experiment (cli-harness-beta), not the normal release.** It integrates Codex / AGY CLI into the writing assistant for special API requirements. **Not recommended unless you need this integration; use the normal edition for everyday writing.** Its app ID and local data are separate. See docs/DUAL_KERNEL_BETA_RELEASE_DRAFT.md for validation and distribution status.
-
 OpenFicM is an independent Android adaptation of [OpenFic](https://github.com/syrizelink/OpenFic), built with React Native, Expo SQLite, and an **on-device Agent runtime**. The installed APK needs no PC, FastAPI, Socket.IO, or Metro.
 
 > This is an independently maintained derivative project, not an official OpenFic Android client. The interface and documentation are in Simplified Chinese.

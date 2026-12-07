@@ -253,7 +253,7 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
           // Model metadata can force Code Mode despite feature=false. Ship the
           // reviewed public catalog with direct MCP exposure and no native patch tool.
           val catalog = try { context.assets.open("harness/codex-model-catalog.json").bufferedReader().use { it.readText() } }
-            catch (_: Exception) { throw SetupError("Codex 缺少手机作品工具目录，请更新 CLI 实验版 APK") }
+            catch (_: Exception) { throw SetupError("Codex 缺少手机作品工具目录，请更新 OpenFicM APK") }
           val catalogPath = "model-catalog.json"
           writeInside(home, catalogPath, catalog)
           val modelConfig = "model_catalog_json = ${JSONObject.quote(File(home, catalogPath).absolutePath)}\n"

@@ -18,8 +18,6 @@
 
 ---
 
-> **当前分支为独立的 CLI 缝合实验版（cli-harness-beta），不替代普通版。** 将 Codex / AGY CLI 接入创作助手，主要用于特殊 API 接入需求；**非特殊情况不建议使用，日常创作优先使用普通版。** 安装包使用独立应用 ID，作品与设置不与普通版共享。编译和设备验收状态见 [实验版说明](docs/DUAL_KERNEL_BETA_RELEASE_DRAFT.md)。
-
 OpenFicM 是基于 [OpenFic](https://github.com/syrizelink/OpenFic) 重构的 Android 小说创作应用，使用 React Native、Expo SQLite 和**运行在手机上的 Agent 运行时**。安装后不需要电脑、FastAPI、Socket.IO 或 Metro。
 
 > 本项目是独立维护的衍生项目，并非 OpenFic 官方 Android 客户端。

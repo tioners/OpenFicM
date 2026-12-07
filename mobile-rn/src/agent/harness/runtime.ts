@@ -258,7 +258,7 @@ export async function runCliAgent(input: Input): Promise<AgentRunResult> {
     timer = setTimeout(() => fail(new Error("CLI 创作任务超时，已停止本次运行；未自动重发模型请求")), Math.max(retry.requestTimeoutMs, 300_000));
     update(rootId, { detail: "本地 CLI 已启动，正在处理创作请求" });
     if (peer) {
-      await peer.request("initialize", { clientInfo: { name: "openficm_android", title: "OpenFicM", version: "0.17.1" }, capabilities: { experimentalApi: true } });
+      await peer.request("initialize", { clientInfo: { name: "openficm_android", title: "OpenFicM", version: "0.18.0" }, capabilities: { experimentalApi: true } });
       await peer.notify("initialized");
       const thread = await peer.request(savedConversation ? "thread/resume" : "thread/start", {
         ...(savedConversation ? { threadId: savedConversation } : {}), model: input.selection.model.modelId, modelProvider: "openficm", cwd: native.cwd, approvalPolicy: "on-request", sandbox: "read-only",

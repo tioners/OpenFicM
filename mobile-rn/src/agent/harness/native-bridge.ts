@@ -33,7 +33,7 @@ interface HarnessNativeModule {
 }
 function moduleOrThrow(): HarnessNativeModule {
   const module = NativeModules.OpenFicMHarness as HarnessNativeModule | undefined;
-  if (Platform.OS !== "android" || !module) throw new Error("当前应用不含 Android CLI 原生桥，请安装 CLI 实验版 APK；不会切回内置助手");
+  if (Platform.OS !== "android" || !module) throw new Error("当前应用不含 Android CLI 原生桥，请安装最新版 OpenFicM APK；不会切回内置助手");
   return module;
 }
 export async function getHarnessStatuses(): Promise<HarnessStatuses> {
