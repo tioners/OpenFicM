@@ -7,7 +7,7 @@ import ts from 'typescript';
 const root = fileURLToPath(new URL('../src/', import.meta.url));
 const encode = text => 'data:text/javascript;base64,' + Buffer.from(text).toString('base64');
 const stub = {
-  '@/agent/tools': `export const agentTools = [{name:'read_chapter',description:'read',parameters:{}},{name:'edit_chapter',description:'edit',parameters:{}},{name:'activate_skill',description:'skill',parameters:{}}]; export async function executeAgentTool(projectId,name,args){const f=globalThis.__fixture;f.executions.push({projectId,name,args});return {ok:true};}`,
+  '@/agent/tools': `export const agentTools = [{name:'read_chapter',description:'read',parameters:{}},{name:'edit_chapter',description:'edit',parameters:{}},{name:'activate_skill',description:'skill',parameters:{}},{name:'ask_user',description:'catalog ask',parameters:{type:'object'}}]; export async function executeAgentTool(projectId,name,args){const f=globalThis.__fixture;f.executions.push({projectId,name,args});return {ok:true};}`,
   '@/data/repositories': `export async function getSetting(key){return globalThis.__fixture.settings.get(key)??null} export async function setSetting(key,value){globalThis.__fixture.settings.set(key,value)}`,
   '@/data/workspace-repositories': `export async function listAttachments(){return []} export async function listSearchProviders(){return []}`,
   '@/lib/id': `let id=0;export function createId(){return 'test-id-'+(++id)}`,
@@ -55,6 +55,12 @@ function input(kernel='agy',extras={}){
 test('AGY completes on result without process EOF and retains real conversation',async()=>{
  const f=fixture();const traces=[];const result=await runCliAgent(input('agy',{onTrace:t=>traces.push(t)}));
  assert.equal(result.content,'创作完成');assert.equal(result.trace.status,'completed');assert.equal(f.stops.length,1);assert.ok([...f.settings.values()].includes('agy-conversation'));assert.ok(f.start.files.some(x=>x.name.includes('oh-story')&&x.name.endsWith('SKILL.md')));assert.ok(!f.start.settingsContent.includes('FAKE_TEST_KEY'));assert.ok(traces.every(t=>t.primaryAgentName.includes('AGY')));
+});
+test('AGY MCP tool definitions contain each name only once',async()=>{
+  const f=fixture();await runCliAgent(input('agy'));
+  const names=f.start.tools.map(tool=>tool.name);
+  assert.equal(names.filter(name=>name==='ask_user').length,1);
+  assert.equal(new Set(names).size,names.length);
 });
 test('Codex initializes real app-server sequence and handles early completion',async()=>{
  const f=fixture('codex');const result=await runCliAgent(input('codex'));

@@ -25,6 +25,22 @@ const ASK_USER_TOOL: AgentToolDefinition = {
   name: "ask_user", description: "向作者询问创作方向或澄清当前需求",
   parameters: { type: "object", properties: { questions: { type: "array", items: { type: "object", properties: { title: { type: "string" }, description: { type: "string" }, options: { type: "array", items: { type: "object", properties: { label: { type: "string" }, description: { type: "string" } }, required: ["label"] } } }, required: ["title"] } } }, required: ["questions"] },
 };
+
+/**
+ * CLI 内核把应用工具都映射到同一个 openficm MCP 服务名下。
+ * 同名工具一旦重复送入 MCP 注册表，AGY 会在构造 executor 时直接报：
+ * multiple tools resolved with name "mcp_openficm_ask_user"。
+ * 真实工具目录已有 ask_user 时优先使用目录定义；备用定义只在旧目录缺失时生效。
+ */
+function uniqueHarnessTools(tools: AgentToolDefinition[]): AgentToolDefinition[] {
+  const seen = new Set<string>();
+  return tools.filter((tool) => {
+    if (seen.has(tool.name)) return false;
+    seen.add(tool.name);
+    return true;
+  });
+}
+
 function cancelled(signal?: AbortSignal): void { if (signal?.aborted) throw new Error("已取消本次任务"); }
 function text(value: unknown): string { return typeof value === "string" ? value : ""; }
 function traceText(value: unknown): string { return JSON.stringify(value).slice(0, 700); }
@@ -113,9 +129,15 @@ export async function runCliAgent(input: Input): Promise<AgentRunResult> {
     const agent = agents.find(item => item.id === selectedAgentId && item.enabled && item.kind === "primary") ?? agents.find(item => item.enabled && item.kind === "primary");
     if (!agent) throw new Error("没有可用的创作助手定义");
     const enabledSkills = enabledHarnessSkills(agent, skills);
-    const tools = toolsForAgent(agent, [...agentTools.filter(tool => tool.name !== "evolve_author_style" && tool.name !== "delegate_agent"), ASK_USER_TOOL], {
-      webSearch: searchProviders.length > 0, webFetch: webFetch === "true" || (searchProviders.length > 0 && webFetch !== "false"), attachments: attachments.length > 0, skillManagement: manageSkills === "true",
-    }).filter(tool => permissions[tool.name] !== "deny");
+    const tools = uniqueHarnessTools(toolsForAgent(agent, [
+      ...agentTools.filter(tool => tool.name !== "evolve_author_style" && tool.name !== "delegate_agent"),
+      ASK_USER_TOOL,
+    ], {
+      webSearch: searchProviders.length > 0,
+      webFetch: webFetch === "true" || (searchProviders.length > 0 && webFetch !== "false"),
+      attachments: attachments.length > 0,
+      skillManagement: manageSkills === "true",
+    })).filter(tool => permissions[tool.name] !== "deny");
     const allowed = new Set(tools.map(tool => tool.name));
     let toolCount = 0;
     const executeTool = async (name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> => {

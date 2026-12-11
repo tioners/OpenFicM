@@ -1,6 +1,6 @@
 # OpenFicM 项目交接记录
 
-最后更新：2026-12-08
+最后更新：2026-12-11
 
 这份文档用于让新的开发窗口快速恢复项目上下文。继续工作前先阅读本文件、根目录 AGENTS.md、README.md 和 mobile-rn/DESIGN.md。
 
@@ -10,7 +10,7 @@ OpenFicM 是 OpenFic 的 React Native Android 独立移动端重构，不是把�
 
 应用不是完全断网产品：作品数据和本地 Agent 运行时在手机上，用户仍可配置任意供应商的模型 API、获取供应商模型列表，并在首次启动时从 GitHub/Hugging Face 获取 Agent、Skill、嵌入和重排资源。API Base URL、Key、模型和供应商均由用户配置。
 
-当前正式版本：0.18.1（2026-12-08）。针对原版创作助手运行时完成五项工具调用效率治理（列表字数预览与按名直读、动态增量工具裁剪、技能与子智能体收敛及分组预设、可调迭代上限 6-60 轮与 LoopGuard 防死循环、跨轮精简工具/技能记忆与章节变更失效提醒），并重写 GitHub 主页 README.md / README_EN.md。
+当前正式版本：0.18.2（2026-12-11）。针对原版创作助手运行时完成五项工具调用效率治理（列表字数预览与按名直读、动态增量工具裁剪、技能与子智能体收敛及分组预设、可调迭代上限 6-60 轮与 LoopGuard 防死循环、跨轮精简工具/技能记忆与章节变更失效提醒），并重写 GitHub 主页 README.md / README_EN.md。
 
 0.18.0（2026-12-08）将 `cli-harness-beta`（`0.18.0-cli-beta.1` ~ `beta.8`）的多内核能力转正合入 `main`，同步对接最新 `oh-story-claudecode`（v0.13.2）目录结构，并修复助手子智能体超时循环、写入后向量索引阻塞与 Chat 流式漏 `[DONE]` 假死问题。
 
@@ -21,7 +21,7 @@ OpenFicM 是 OpenFic 的 React Native Android 独立移动端重构，不是把�
 GitHub 仓库：
 
 - 源码：https://github.com/tioners/OpenFicM
-- 正式 Release：https://github.com/tioners/OpenFicM/releases/tag/v0.18.1
+- 正式 Release：https://github.com/tioners/OpenFicM/releases/tag/v0.18.2
 - 上游 OpenFic：https://github.com/syrizelink/OpenFic
 - Skill/Agent 内容来源：https://github.com/zenstory-ai/oh-story-claudecode（原 worldwonderer/oh-story-claudecode）
 
@@ -32,13 +32,13 @@ GitHub 仓库：
 - Git 分支：main
 - 最新源码提交：本次 0.18.1 发布提交，以 v0.18.1 标签为准
 - 本轮审查基线：1dd9f06 chore(release): 0.18.0 正式版转正，移除实验版提示与说明
-- Release 标签：v0.18.1
+- Release 标签：v0.18.2
 - Android applicationId：com.openfic.mobile（Kotlin/Manifest namespace 保留 com.openfic.mobile.beta）
-- versionCode：33
-- versionName：0.18.1
+- versionCode：34
+- versionName：0.18.2
 - 最低 Android：9.0，minSdk 28
 - ABI：仅 arm64-v8a
-- Release APK：仓库根目录 OpenFicM-Android-0.18.1.apk；APK 和密钥均被 Git 忽略
+- Release APK：仓库根目录 OpenFicM-Android-0.18.2.apk；APK 和密钥均被 Git 忽略
 - 正式签名证书 SHA-256：c5dd7c047dc88fdeee64bd4311cddbe7ebc3ba60ea1485670b7543870dddf863
 
 0.16.0 继续使用 0.7.0 的正式证书，可以直接覆盖升级；内容是设置页二级菜单的系统返回键和上下文保留策略，见 docs/releases/v0.16.0.md。0.15.0 是助手能力对齐上游的一版（联网搜索、网页读取、计划、附件、角色关系、笔记分类、技能管理）并修复 Responses 接口的 `reasoning_text` 400，见 docs/releases/v0.15.0.md。0.14.0 的内容是限流治理、`reasoning_content` 400 修复和与上游的一轮对齐，见 docs/releases/v0.14.0.md 与下文"0.14.0 发布记录"。0.13.1 是 0.13.0 的补充加固：用户仍贴出 `properties[N].value = "STRING"` 的 400，用旧算法模拟 build 智能体 22 个工具可完整复现该报错（说明来自旧包），因此新版在请求组装处再加 `sanitizeGeminiSchema` 递归清洗——参数表出现字符串等非对象值就地改写为 `{ type }`，并让失败提示能识别 Gemini 格式错误、直接引导核对版本，详见 docs/releases/v0.13.1.md。0.13.0 的三件事：夜间模式（调色板代理 + 按明暗缓存样式表）、断连执行记录（占位消息落盘 + 重试注入已完成写操作摘要）、Gemini 400 根因修复（`toGeminiSchema` 把 properties 映射当成 schema），见 v0.13.0.md。0.12.1 去掉关键词预判（v0.12.1.md），0.12.0 助手回复改为 Markdown 渲染（v0.12.0.md），0.11.0 见 v0.11.0.md（该版发布时本文件未同步，已补记）。更早：0.10.3 弹层与对话滚动修复（v0.10.3.md）、0.10.2 独占事务外键失效导致的孤儿数据（v0.10.2.md）、0.10.1 文风选择器统一（v0.10.1.md）、0.10.0 蒸馏后台化与供应商接口选择（v0.10.0.md）。
@@ -289,7 +289,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 - 正式版标识：`versionCode` 升至 `33`，`versionName` 为 `0.18.1`，包名保持 `com.openfic.mobile`。
 - 验证：`npm run type-check`、`npx tsc --noEmit --noUnusedLocals --noUnusedParameters`、`npm run test:harness`（9 个测试脚本共 122 项断言，含新增 `test-agent-efficiency.mjs` 8 项测试）全部通过。未做真机实测。
 - 构建：PowerShell 7 执行 `scripts/build-release.ps1`，Gradle `assembleRelease` BUILD SUCCESSFUL（1m58s，584 个任务，无 GGUF 条目）；`apksigner` v2 通过、正式证书仍为 `c5dd7c04…`；`aapt2` 报 package `com.openfic.mobile`、versionCode 33、versionName `0.18.1`、application-label `OpenFicM`、targetSdk 36、仅 `arm64-v8a`。
-- Release 资产 `OpenFicM-Android-0.18.1.apk`，70,783,604 字节（67.50 MiB），SHA-256 `2D2DE583E9BD8CA99B4480BF564AA24EE131C558239D68AD98814041D28350EF`。
+- Release 资产 `OpenFicM-Android-0.18.2.apk`，70,783,604 字节（67.50 MiB），SHA-256 `2D2DE583E9BD8CA99B4480BF564AA24EE131C558239D68AD98814041D28350EF`。
 - 包内核对：Hermes bundle（5,287,164 字节）命中 `turnMemory`、`agent.maxIterations`、`agent.subagentPreset`、`character_count`、`resolveAgentIterationBudget`、`formatCrossTurnMemoryForPrompt`。
 
 ### 0.18.0 发布记录（2026-12-08，正式版）
