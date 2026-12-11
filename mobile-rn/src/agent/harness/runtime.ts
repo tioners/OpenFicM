@@ -9,7 +9,7 @@ import { classifyTransientModelError } from "@/llm/transient-errors";
 import type { AgentToolDefinition } from "@/llm/types";
 import { getAgentDefinitions, getAgentRules, getAgentSkills, getToolPermissions } from "@/settings/config";
 import type { AgentClarificationQuestion, AgentRunTrace, AgentTraceEvent } from "@/types";
-import { buildAgyProcessArguments, classifyAgyResult, createAgyLineDecoder } from "../agy/protocol";
+import { buildAgyProcessArguments, classifyAgyResult, createAgyLineDecoder, formatAgyErrorMessage } from "../agy/protocol";
 import { buildCliApiProfile, buildCliSecretEnvironment } from "./api-profile";
 import { assertKernelAvailable, type CliKernel } from "./kernel-policy";
 import { getHarnessStatuses, returnHarnessTool, startHarness, stopHarness, subscribeHarness, writeHarness } from "./native-bridge";
@@ -246,7 +246,7 @@ export async function runCliAgent(input: Input): Promise<AgentRunResult> {
         conversationId = event.conversationId || conversationId;
         const status = classifyAgyResult(event.status);
         if (status === "completed") success(event.response);
-        else fail(new Error(event.error || (status === "waiting" ? "AGY 需要当前 headless 模式不能提供的授权；没有开启危险全放行权限" : status === "cancelled" ? "已取消本次任务" : `AGY 创作任务未完成：${event.status}`)));
+        else fail(new Error(formatAgyErrorMessage(event.error || (status === "waiting" ? "AGY 需要当前 headless 模式不能提供的授权；没有开启危险全放行权限" : status === "cancelled" ? "已取消本次任务" : `AGY 创作任务未完成：${event.status}`))));
       }
     });
     unsubscribe = subscribeHarness(runId, event => {

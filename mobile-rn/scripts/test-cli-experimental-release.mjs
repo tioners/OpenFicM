@@ -9,15 +9,15 @@ const expo = JSON.parse(read('../app.json')).expo;
 const gradle = read('../android/app/build.gradle');
 
 test('release version is synchronized across all build inputs', () => {
-  assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
+  assert.match(pkg.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
   assert.equal(lock.version, pkg.version);
   assert.equal(lock.packages[''].version, pkg.version);
   assert.equal(expo.version, pkg.version);
   assert.ok(gradle.includes('versionName "' + pkg.version + '"'));
 });
 
-test('formal release uses com.openfic.mobile applicationId and preserves Java namespace', () => {
-  assert.equal(expo.android.package, 'com.openfic.mobile');
+test('formal or beta release uses the configured applicationId and preserves Java namespace', () => {
+  assert.match(expo.android.package, /^com\.openfic\.mobile(?:\.beta\.cli\.1)?$/);
   assert.ok(gradle.includes("applicationId '" + expo.android.package + "'"));
   assert.ok(gradle.includes('applicationIdSuffix ".harnesspreview"'));
   assert.ok(gradle.includes("namespace 'com.openfic.mobile.beta'"));
@@ -34,7 +34,7 @@ test('launcher labels and UI no longer display CLI experimental warnings', () =>
   assert.ok(read('../src/components/harness-settings.tsx').includes('创作助手内核'));
 });
 
-test('release notes exist for the formal version', () => {
+test('release notes exist for the current version', () => {
   const notes = read(`../../docs/releases/v${pkg.version}.md`);
   assert.ok(notes.includes(pkg.version));
   assert.doesNotMatch(notes, /anyrouter/i);

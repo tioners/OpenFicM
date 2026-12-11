@@ -103,11 +103,11 @@ android {
 
     namespace 'com.openfic.mobile.beta'
    defaultConfig {
-       applicationId 'com.openfic.mobile'
+       applicationId 'com.openfic.mobile.beta.cli.1'
         minSdkVersion 28
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 34
-        versionName "0.18.2"
+        versionCode 35
+        versionName "0.18.2-cli-beta.1"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }

@@ -16,9 +16,38 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 function text(value: unknown): string { return typeof value === "string" ? value : ""; }
 
+/**
+ * AGY 期望 stdout 是 NDJSON；如果上游/中转站把 HTML 反爬页写进流，
+ * 原来的 JSON 错误会把整段混淆脚本回显给用户，并误导成 AGY 协议损坏。
+ */
+export function classifyAgyNonJsonOutput(line: string): "html-challenge" | "invalid-json" {
+  const sample = line.trimStart().slice(0, 2_000).toLowerCase();
+  if (sample.startsWith("<!doctype html") || sample.startsWith("<html") || sample.includes("<script")
+    || sample.includes("acw_sc__v2") || sample.includes("cf-chl-") || sample.includes("challenge-platform")) {
+    return "html-challenge";
+  }
+  return "invalid-json";
+}
+
+export const AGY_HTML_CHALLENGE_MESSAGE = "AGY 上游返回了 HTML 反爬/验证页面，而不是流式 JSON。请检查 Gemini Base URL 是否为可直连的 API 地址，或更换当前中转站；不要把网页地址、管理面板地址或带网页登录验证的地址填给 AGY。";
+
+export function formatAgyErrorMessage(message: string): string {
+  const kind = classifyAgyNonJsonOutput(message);
+  if (kind === "html-challenge") return AGY_HTML_CHALLENGE_MESSAGE;
+  // AGY result.error 可能带着完整的 HTML，不能原样写进 trace/错误气泡。
+  if (message.length > 4_000) return `${message.slice(0, 4_000)}…（错误详情已截断）`;
+  return message;
+}
+
+export function formatAgyProtocolError(line: string): string {
+  const kind = classifyAgyNonJsonOutput(line);
+  if (kind === "html-challenge") return AGY_HTML_CHALLENGE_MESSAGE;
+  return "AGY stdout 返回了无法解析的 JSON 事件";
+}
+
 export function parseAgyEvent(line: string): AgyEvent {
   let value: unknown;
-  try { value = JSON.parse(line); } catch { throw new AgyProtocolError("AGY stdout 返回了无法解析的 JSON 事件"); }
+  try { value = JSON.parse(line); } catch { throw new AgyProtocolError(formatAgyProtocolError(line)); }
   if (!isRecord(value) || typeof value.event !== "string") throw new AgyProtocolError("AGY stdout 事件缺少 event 字段");
   if (value.event === "init") {
     const init = isRecord(value.init) ? value.init : {};
