@@ -103,7 +103,7 @@ android {
 
     namespace 'com.openfic.mobile.beta'
    defaultConfig {
-       applicationId 'com.openfic.mobile.beta.cli.1'
+       applicationId 'com.openfic.mobile.beta.cli'
         minSdkVersion 28
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 35

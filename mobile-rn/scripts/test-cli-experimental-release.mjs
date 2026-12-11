@@ -17,7 +17,7 @@ test('release version is synchronized across all build inputs', () => {
 });
 
 test('formal or beta release uses the configured applicationId and preserves Java namespace', () => {
-  assert.match(expo.android.package, /^com\.openfic\.mobile(?:\.beta\.cli\.1)?$/);
+  assert.match(expo.android.package, /^com\.openfic\.mobile(?:\.beta\.cli)?$/);
   assert.ok(gradle.includes("applicationId '" + expo.android.package + "'"));
   assert.ok(gradle.includes('applicationIdSuffix ".harnesspreview"'));
   assert.ok(gradle.includes("namespace 'com.openfic.mobile.beta'"));

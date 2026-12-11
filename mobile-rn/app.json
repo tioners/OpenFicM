@@ -10,7 +10,7 @@
       "supportsTablet": true
     },
     "android": {
-      "package": "com.openfic.mobile.beta.cli.1",
+      "package": "com.openfic.mobile.beta.cli",
       "versionCode": 35,
       "softwareKeyboardLayoutMode": "resize",
       "blockedPermissions": [
