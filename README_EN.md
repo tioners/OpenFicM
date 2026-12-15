@@ -31,7 +31,7 @@ OpenFicM puts the full book data model and Agent toolset directly on your Androi
 - **Local-first storage** — projects, volumes, chapters, character relationship graphs, world entries, three-level outline notes, style profiles, chat history, and Chinese semantic indexes all live in private app storage.
 - **Real Agent execution** — the assistant reads catalogs, inspects canon, searches locally or on the web, plans tasks, delegates to sub-agents, and writes back chapters and lore under your permission rules.
 - **Multi-kernel assistant** — choose **Native (default)**, **Codex**, or **AGY** per model.
-- **Network only when you call a model** — no relay backend of our own; API keys stay in Android SecureStore.
+- **Network only when you call a model** — no relay backend of our own; API keys and custom provider headers stay in Android SecureStore.
 
 ## Download & upgrade
 
@@ -49,8 +49,8 @@ Download only from this repository's Releases. If Android reports a signature co
 
 ## Quick start
 
-1. **Initialize runtime assets** — on first launch, tap the one-tap setup button to download and verify the base Agent/Skill catalog and local Chinese embedding/reranking models (~225 MB from GitHub and Hugging Face, verified by size and SHA-256).
-2. **Configure a provider and model** — open Settings → Models & Providers, enter your Base URL and API Key (**OpenAI-compatible Chat Completions / Responses**, **Google Gemini**, or **Anthropic**), fetch the model list, and pick a default model.
+1. **Initialize runtime assets** — on first launch, tap the one-tap setup button to download and verify the base Agent/Skill catalog and local Chinese embedding/reranking models (~225 MB from GitHub and Hugging Face, verified by size and SHA-256), or skip the local models and configure cloud embedding/reranking APIs in Settings → Index.
+2. **Configure a provider and model** — open Settings → Models & Providers, enter your Base URL and API Key (**OpenAI-compatible Chat Completions / Responses**, **Google Gemini**, or **Anthropic**), optionally add custom HTTP headers per provider (e.g. `x-opencode-session` for OpenCode Go), fetch the model list, and pick a default model.
 3. **Optional kernel switch** — use the default **Native** kernel immediately, or assign **Codex** / **AGY** to specific models and fetch their incremental runtime packs on demand.
 4. **Create or import a book** — start a new project on the shelf or import an existing TXT / Markdown / EPUB novel with automatic chapter splitting.
 
@@ -74,7 +74,7 @@ Download only from this repository's Releases. If Android reports a signature co
 
 - **Three-level notes** (Book / Volume / Chapter) keep outlines, arcs, and foreshadowing separate from established world canon, with cross-level moves and promote-on-delete protection.
 - **Character relationship graph & consistency checks** track character links and flag potential canon updates after chapter edits.
-- **On-device Chinese semantic search** runs `bge-small-zh-v1.5` and `bge-reranker-base` on CPU without an external vector database, paired with optional user-configured web search providers and chat attachments (TXT / Markdown / DOCX / EPUB).
+- **Semantic search (local or cloud APIs)** runs `bge-small-zh-v1.5` and `bge-reranker-base` on CPU by default without an external vector database, or connects to custom cloud embedding/reranking APIs (OpenAI-compatible, Cohere, Gemini, Voyage, DashScope, NVIDIA NIM), paired with optional user-configured web search providers and chat attachments (TXT / Markdown / DOCX / EPUB).
 
 ### 4. Style pipeline: reference distillation & author evolution
 
@@ -92,7 +92,7 @@ Download only from this repository's Releases. If Android reports a signature co
 
 ## Security & privacy boundaries
 
-- API keys are stored in Android SecureStore, never in plaintext SQLite.
+- API keys and custom provider HTTP headers are stored in Android SecureStore, never in plaintext SQLite or backups.
 - The APK bundles no GGUF models, Agent/Skill packs, or CLI runtimes; external assets are downloaded on demand and verified by size and SHA-256.
 - Remote `oh-story` and `Lorn` resources read allowlisted Markdown files pinned to immutable commits; remote scripts, hooks, and Git configs are never executed.
 - HTTP Base URLs are permitted for self-hosted/LAN providers; prefer HTTPS over public networks.
@@ -127,6 +127,7 @@ For local testing use `npm run android:apk:debug` (debug-signed standalone APK, 
 - [zenstory-ai/oh-story-claudecode](https://github.com/zenstory-ai/oh-story-claudecode) — writing Skills and sub-agent templates (MIT)
 - [lornshrimp/Lorn.NovelWriteSkills](https://github.com/lornshrimp/Lorn.NovelWriteSkills) — reference-style distillation methodology and allowlisted materials (see third-party notices)
 - [BAAI/bge-small-zh-v1.5](https://huggingface.co/BAAI/bge-small-zh-v1.5) & [BAAI/bge-reranker-base](https://huggingface.co/BAAI/bge-reranker-base) — on-device semantic retrieval and reranking models
+- Community contributors: special thanks to [@mcxianyujun](https://github.com/mcxianyujun) for contributing custom cloud embedding/reranking API support ([#10](https://github.com/tioners/OpenFicM/pull/10)) and per-provider custom HTTP headers ([#11](https://github.com/tioners/OpenFicM/pull/11))
 
 ## License
 
