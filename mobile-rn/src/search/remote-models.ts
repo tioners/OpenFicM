@@ -104,8 +104,8 @@ export const EMBEDDING_PRESETS: Array<RemoteModelPreset<EmbeddingProtocol>> = [
     protocol: "openai",
     baseUrl: "https://api.siliconflow.cn/v1",
     model: "BAAI/bge-m3",
-    dimensions: 1024,
-    hint: "OpenAI 兼容 /embeddings",
+    dimensions: null,
+    hint: "OpenAI 兼容 /embeddings；bge-m3 固定输出 1024 维，维度请留空",
   },
   {
     id: "zhipu",
@@ -149,8 +149,8 @@ export const EMBEDDING_PRESETS: Array<RemoteModelPreset<EmbeddingProtocol>> = [
     protocol: "openai",
     baseUrl: "https://api.voyageai.com/v1",
     model: "voyage-3",
-    dimensions: 1024,
-    hint: "OpenAI 兼容 /embeddings",
+    dimensions: null,
+    hint: "OpenAI 兼容 /embeddings；维度未知时留空使用模型默认值",
   },
   {
     id: "volcengine",

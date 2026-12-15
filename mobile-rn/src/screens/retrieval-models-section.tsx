@@ -37,7 +37,7 @@ const RERANK_PROTOCOL_OPTIONS: Array<[RerankProtocol, string]> = [
 ];
 
 const EMBEDDING_PROTOCOL_HINTS: Record<EmbeddingProtocol, string> = {
-  openai: "向 {Base URL}/embeddings 发送 model + input，Bearer 鉴权。OpenAI、硅基流动、阿里云百炼兼容模式、火山方舟、智谱、Jina、Voyage、Mistral、NVIDIA 等都提供此类接口；Base URL 以 /v1 结尾即可。",
+  openai: "向 {Base URL}/embeddings 发送 model + input，Bearer 鉴权。OpenAI、硅基流动、阿里云百炼兼容模式、火山方舟、智谱、Jina、Voyage、Mistral、NVIDIA 等都提供此类接口；Base URL 以 /v1 结尾即可。向量维度只在模型支持时填写，像 bge-m3 这类固定维度模型请留空，否则部分服务会返回参数无效。",
   cohere: "向 Base URL 追加 /embed，发送 texts + input_type（查询 search_query、建索引 search_document）。Base URL 包含版本前缀，例如 https://api.cohere.com/v2。",
   gemini: "调用 {Base URL}/models/{模型}:batchEmbedContents，使用 x-goog-api-key 鉴权；查询与文档会自动区分 RETRIEVAL_QUERY / RETRIEVAL_DOCUMENT。Base URL 通常以 /v1beta 结尾。",
 };

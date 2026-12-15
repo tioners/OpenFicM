@@ -343,4 +343,6 @@ test('provider presets cover every supported protocol', () => {
     RERANK_PRESETS.find((preset) => preset.id === 'dashscope')?.baseUrl,
     'https://dashscope.aliyuncs.com/compatible-api/v1/reranks',
   );
+  // 硅基流动 bge-m3 是固定 1024 维模型，发送 dimensions 会被服务端以参数无效拒绝。
+  assert.equal(EMBEDDING_PRESETS.find((preset) => preset.id === 'siliconflow')?.dimensions, null);
 });
