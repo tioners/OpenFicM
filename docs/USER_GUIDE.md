@@ -35,10 +35,19 @@ OpenFicM 是本地优先的 Android 小说创作应用。安装后不需要电�
 进入“设置 → 模型与供应商”：
 
 1. 选择供应商协议：OpenAI、Gemini 或 Anthropic。
-2. 填写显示名称、Base URL 和 API Key；协议选 OpenAI 时还要选**接口**：
+2. 填写显示名称、Base URL、API Key 和可选的**自定义请求头**；协议选 OpenAI 时还要选**接口**：
    - **Chat Completions**（默认）：POST `/chat/completions`，兼容性最好，绝大多数中转站只实现这个。
    - **Responses**：POST `/responses`，OpenAI 的新接口，适合官方端点或明确支持它的服务。
 3. 点击“保存供应商”。选错接口的典型表现是请求直接返回 404，可以点供应商右侧的铅笔按钮改接口、名称、Base URL 或 API Key（Key 留空表示不改）。
+
+   **自定义请求头（可选）**：在“自定义请求头”输入框里每行填写一个 `名称: 值`，以 `#` 开头的行会被忽略，例如：
+
+   ```text
+   X-Title: OpenFicM
+   x-opencode-session: ses_xxxxxxxx
+   ```
+
+   请求头按供应商保存，对该供应商的模型请求和“获取模型”都生效；与默认请求头同名时（不区分大小写）会覆盖默认值。OpenCode Zen 的 Base URL 是 `https://opencode.ai/zen/v1`，OpenCode Go 的 Base URL 是 `https://opencode.ai/zen/go/v1`；Go 接口缺少稳定的 `x-opencode-session` 会返回 400 `MissingSessionID`，在上面填入固定值即可（Zen 当前不强制，但带上无害）。编辑供应商时会带出已保存的名称和值，清空并保存会删除该供应商的全部自定义请求头。自定义请求头与 API Key 一样只保存在 SecureStore，不会进入备份。
 4. 在已保存供应商右侧点击“获取模型”。中转站往往返回几百个模型，列表顶部有“查找模型”输入框，可按名称或模型 ID 过滤。
 5. **在列表里点一下模型就直接加好了**，窗口不会关，可以连着加多个；已加过的会标成“已添加”。刚加的模型沿用“添加模型”区域里的温度和最大输出 Token，没填就用默认值（0.8 / 4096）。
 6. 想给某个模型单独调参数：点该模型右侧的设置图标改名称、温度、最大输出 Token；点垃圾桶图标单独删除这个模型（不会动供应商和其它模型）。删掉的正好是默认模型时，默认选择会被清空，需要重新选一个。
@@ -286,7 +295,7 @@ Agent 可以读写笔记（`list_notes`、`read_note`、`write_note`、`edit_not
 ## 十、数据与隐私边界
 
 - 作品、章节、角色、世界书、对话、参考书和文风版本保存在手机应用私有目录。
-- API Key 保存在 Android SecureStore，不以明文写入 SQLite。
+- API Key 和自定义请求头保存在 Android SecureStore，不以明文写入 SQLite 或备份。
 - 调用模型时，会向所选供应商发送完成当前任务所需的提示词、对话和作品上下文。
 - 文风蒸馏只发送当前轮次窗口内的章节样本，不发送完整参考书。
 - 使用本地语义索引和重排时不需要外部检索服务器；选择云端 API 后，检索查询、待嵌入分块或重排候选会发送到你配置的云端嵌入/重排服务。

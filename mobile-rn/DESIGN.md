@@ -4,7 +4,7 @@
 
 - `screens` 负责移动端交互和生命周期处理。
 - `data` 使用 Expo SQLite 保存作品、卷、章节、消息和模型配置。
-- `expo-secure-store` 保存供应商 API Key，SQLite 只保存 SecureStore 引用。
+- `expo-secure-store` 保存供应商 API Key 与自定义请求头，SQLite 只保存 SecureStore 引用。
 - `llm/client.ts` 将 OpenAI-compatible、Gemini 和 Anthropic 的请求/响应格式归一为 Agent turn。
 - `agent` 只调用本地仓储工具，不依赖桌面端后端。
 - `markdown/` 与 `components/markdown-view.tsx` 负责把助手回复渲染成移动端友好的 Markdown：`markdown-it`（纯 JS，无原生依赖）解析成 token，渲染层再转成 RN 组件。`html: false`，链接只放行 http/https/mailto，图片不加载远程资源。
@@ -14,6 +14,8 @@
 ## 网络边界
 
 应用本身没有本地 HTTP 服务，也没有 Socket.IO 连接。网络请求只由模型客户端发往用户配置的 Base URL；索引设置选择云端嵌入/重排后，相应请求也只会发往用户为该能力配置的 API 地址。Base URL 和 API Key 都在调用前经过校验；模型响应按 HTTP 状态和 JSON 格式处理，并设置 120 秒超时（云端嵌入/重排单次请求默认 30 秒超时，嵌入按批量拆分）。
+
+供应商可以配置自定义 HTTP 请求头（每行 `名称: 值`，保存在 SecureStore，不进备份）。请求时自定义头合并到默认请求头之后，同名（大小写不敏感）时覆盖默认值；`src/llm/client.ts` 的四条模型调用路径和 `src/llm/model-catalog.ts` 获取模型列表共用 `src/llm/custom-headers.ts` 的校验与合并逻辑；Codex CLI 内核会把请求头写入独立配置的 `http_headers`。Host、Content-Length、Connection 等由 fetch/OkHttp 管理的请求头会被拒绝。
 
 运行资源下载是显式网络入口：OpenFicM 基础 catalog 与 Lorn 移动目录绑定不可变 commit `186e7b0f04a7b183161784262c3259d6b42785ea` 并校验固定 SHA-256，oh-story 通过正式 Release 获取，Lorn 原版蒸馏 Skill 绑定固定 commit `5acd34586d5d241193bd36ceed9341f7f482ea3b`，两个 GGUF 模型从固定 Hugging Face 仓库获取。所有下载都限制大小；模型写入 `.download` 临时文件，完成大小和 SHA-256 校验后才移动到正式路径。远程仓库中的脚本、Hook、Git 配置、浏览器自动化与其他文件均不会下载或执行。
 
@@ -76,7 +78,7 @@ Gemini function declaration 使用大写 Schema 类型，并移除不受支持�
 
 ## 数据安全
 
-- API Key 不进入 SQLite、聊天消息或调试日志。
+- API Key 与自定义请求头不进入 SQLite、聊天消息或调试日志。
 - SQL 使用参数绑定；章节内容在保存边界限制为最多 2,000 行或 100,000 字符。
 - 用户可配置 HTTP API，因此 Android 允许明文流量；生产供应商建议使用 HTTPS。
 

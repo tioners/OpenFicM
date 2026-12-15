@@ -13,6 +13,7 @@ const scripts = [
   'test-oh-story-updater.mjs',
   'test-agent-efficiency.mjs',
   'test-cloud-retrieval.mjs',
+  'test-custom-headers.mjs',
 ];
 for (const script of scripts) {
   console.log(`\n=== ${script} ===`);

@@ -1,7 +1,7 @@
 import { fetch as streamingFetch } from "expo/fetch";
 
 import type { ModelSelection } from "@/types";
-import { getSetting } from "@/data/repositories";
+import { getProviderCustomHeaders, getSetting } from "@/data/repositories";
 
 import type { AgentMessage, AgentToolCall, AgentToolDefinition, ModelTurn } from "./types";
 import { MAX_CONFIGURED_OUTPUT_TOKENS, normalizeMaxOutputTokens } from "./limits";
@@ -11,6 +11,7 @@ import { anthropicMessages } from "./anthropic-history";
 import { openAiExtraContent } from "./tool-metadata";
 import { QUOTA_EXHAUSTED_PATTERN, TRANSIENT_CHANNEL_PATTERN } from "./transient-errors";
 import { readSseStream, StreamFormatError, type StreamProtocol, type StreamReadResult } from "./sse";
+import { mergeRequestHeaders } from "./custom-headers";
 
 const CANCELLED_MESSAGE = "已取消本次请求";
 
@@ -312,6 +313,15 @@ function normalizeBaseUrl(value: string): string {
   return normalized;
 }
 
+/** 默认请求头在上，供应商自定义请求头在后：同名（大小写不敏感）时自定义值覆盖默认值。 */
+async function requestHeadersFor(
+  provider: ModelSelection["provider"],
+  defaults: Record<string, string>,
+): Promise<Record<string, string>> {
+  const custom = await getProviderCustomHeaders(provider);
+  return mergeRequestHeaders(defaults, custom);
+}
+
 async function callOpenAi(
   selection: ModelSelection,
   messages: AgentMessage[],
@@ -321,10 +331,10 @@ async function callOpenAi(
   const maxOutputTokens = resolveOutputTokens(selection, options);
   const data = await requestJson(`${normalizeBaseUrl(selection.provider.baseUrl)}/chat/completions`, {
     method: "POST",
-    headers: {
+    headers: await requestHeadersFor(selection.provider, {
       "Content-Type": "application/json",
       Authorization: `Bearer ${selection.apiKey}`,
-    },
+    }),
     body: JSON.stringify({
       model: selection.model.modelId,
       temperature: selection.model.temperature,
@@ -418,10 +428,10 @@ async function callOpenAiResponses(
     .join("\n\n");
   const data = await requestJson(`${normalizeBaseUrl(selection.provider.baseUrl)}/responses`, {
     method: "POST",
-    headers: {
+    headers: await requestHeadersFor(selection.provider, {
       "Content-Type": "application/json",
       Authorization: `Bearer ${selection.apiKey}`,
-    },
+    }),
     body: JSON.stringify({
       ...buildResponsesRequestBody({
         modelId: selection.model.modelId,
@@ -552,7 +562,10 @@ async function callGemini(
   const url = `${baseUrl}/models/${encodeURIComponent(selection.model.modelId)}:${options?.stream ? "streamGenerateContent?alt=sse" : "generateContent"}`;
   const data = await requestJson(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "x-goog-api-key": selection.apiKey },
+    headers: await requestHeadersFor(selection.provider, {
+      "Content-Type": "application/json",
+      "x-goog-api-key": selection.apiKey,
+    }),
     body: JSON.stringify({
       systemInstruction: system ? { parts: [{ text: system }] } : undefined,
       contents: geminiContents(messages),
@@ -602,11 +615,11 @@ async function callAnthropic(
   const system = messages.filter((message) => message.role === "system").map((message) => message.content).join("\n\n");
   const data = await requestJson(`${normalizeBaseUrl(selection.provider.baseUrl)}/messages`, {
     method: "POST",
-    headers: {
+    headers: await requestHeadersFor(selection.provider, {
       "Content-Type": "application/json",
       "x-api-key": selection.apiKey,
       "anthropic-version": "2023-06-01",
-    },
+    }),
     body: JSON.stringify({
       model: selection.model.modelId,
       system,

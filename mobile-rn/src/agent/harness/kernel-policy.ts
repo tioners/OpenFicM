@@ -1,3 +1,4 @@
+import type { HttpHeader } from "@/llm/custom-headers";
 import type { ProviderType, OpenAiApiMode } from "@/types";
 
 /** 原版为默认创作内核；Codex / AGY 为用户明确选择的本地 CLI 内核。 */
@@ -9,6 +10,8 @@ export interface KernelModelProfile {
   baseUrl: string;
   apiMode: OpenAiApiMode;
   modelId: string;
+  /** 供应商自定义请求头；Codex 内核写入 http_headers。 */
+  customHeaders?: HttpHeader[];
 }
 
 export const ASSISTANT_KERNEL_LABELS: Record<AssistantKernel, string> = {

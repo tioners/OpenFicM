@@ -1,4 +1,5 @@
 import { buildAgyProcessArguments } from "../agy/protocol";
+import { validateCustomHeaders, type HttpHeader } from "../../llm/custom-headers";
 import {
   assertKernelCompatibility,
   KernelConfigurationError,
@@ -48,6 +49,12 @@ export function buildCliApiProfile(kernel: CliKernel, model: KernelModelProfile)
   const baseUrl = validateCliBaseUrl(model.baseUrl);
   const modelId = validateModelId(model.modelId);
   assertKernelCompatibility(kernel, { ...model, baseUrl });
+  let customHeaders: HttpHeader[] = [];
+  try {
+    customHeaders = validateCustomHeaders(model.customHeaders ?? []);
+  } catch (error) {
+    throw new KernelConfigurationError(error instanceof Error ? error.message : "自定义请求头无效");
+  }
   if (kernel === "agy") {
     return {
       kernel,
@@ -66,6 +73,9 @@ export function buildCliApiProfile(kernel: CliKernel, model: KernelModelProfile)
     };
   }
   // JSON 字符串的转义是 TOML 基本字符串可接受的子集；不把模型 ID 或地址拼成可执行配置。
+  const httpHeadersLine = customHeaders.length
+    ? `http_headers = { ${customHeaders.map((header) => `${JSON.stringify(header.key)} = ${JSON.stringify(header.value)}`).join(", ")} }`
+    : null;
   const settings = [
     `model = ${JSON.stringify(modelId)}`,
     'model_provider = "openficm"',
@@ -79,6 +89,7 @@ export function buildCliApiProfile(kernel: CliKernel, model: KernelModelProfile)
     'env_key = "OPENFICM_CODEX_API_KEY"',
     'wire_api = "responses"',
     "requires_openai_auth = false",
+    ...(httpHeadersLine ? [httpHeadersLine] : []),
     "",
     "[agents]",
     "enabled = false",

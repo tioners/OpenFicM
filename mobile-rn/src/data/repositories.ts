@@ -17,6 +17,12 @@ import type {
   WorldInfoEntry,
 } from "@/types";
 import { MAX_CONFIGURED_OUTPUT_TOKENS } from "@/llm/limits";
+import {
+  parseCustomHeadersJson,
+  serializeCustomHeaders,
+  validateCustomHeaders,
+  type HttpHeader,
+} from "@/llm/custom-headers";
 
 import { getDatabase } from "./database";
 
@@ -603,7 +609,11 @@ export async function searchChapters(projectId: string, query: string): Promise<
 
 export async function listProviders(): Promise<Provider[]> {
   const db = await getDatabase();
-  return (await db.getAllAsync<ProviderRow>("SELECT * FROM providers ORDER BY created_at")).map(mapProvider);
+  const rows = await db.getAllAsync<ProviderRow>("SELECT * FROM providers ORDER BY created_at");
+  return Promise.all(rows.map(async (row) => ({
+    ...mapProvider(row),
+    customHeaderNames: (await getProviderCustomHeaders({ id: row.id })).map((header) => header.key),
+  })));
 }
 
 function normalizeApiMode(type: ProviderType, value: OpenAiApiMode | undefined): OpenAiApiMode {
@@ -619,6 +629,8 @@ export async function saveProvider(input: {
   /** 编辑已有供应商时留空表示保持原 Key 不变。 */
   apiKey: string;
   apiMode?: OpenAiApiMode;
+  /** 省略表示保持已保存的自定义请求头不变；传空数组表示清除。 */
+  customHeaders?: HttpHeader[];
 }): Promise<Provider> {
   const db = await getDatabase();
   const id = input.id ?? createId();
@@ -633,7 +645,16 @@ export async function saveProvider(input: {
   // 编辑时留空只改名称/地址/接口，不覆盖已保存的 Key，避免"改个名字还要重新粘贴密钥"。
   const nextApiKey = apiKey || previousApiKey || "";
   if (!nextApiKey) throw new Error("API Key 不能为空");
+  const headersRef = providerHeadersRef(id);
+  const customHeaders = input.customHeaders === undefined ? null : validateCustomHeaders(input.customHeaders);
+  const previousHeadersRaw = existing ? await SecureStore.getItemAsync(headersRef) : null;
+  const existingHeaders = parseCustomHeadersJson(previousHeadersRaw);
+  const nextHeaderNames = (customHeaders ?? existingHeaders).map((header) => header.key);
   if (apiKey) await SecureStore.setItemAsync(apiKeyRef, apiKey);
+  if (customHeaders !== null) {
+    if (customHeaders.length) await SecureStore.setItemAsync(headersRef, serializeCustomHeaders(customHeaders));
+    else await SecureStore.deleteItemAsync(headersRef).catch(() => undefined);
+  }
   try {
     await db.withExclusiveTransactionAsync(async (txn) => {
       await txn.runAsync(`
@@ -648,6 +669,10 @@ export async function saveProvider(input: {
       if (previousApiKey === null) await SecureStore.deleteItemAsync(apiKeyRef);
       else await SecureStore.setItemAsync(apiKeyRef, previousApiKey);
     }
+    if (customHeaders !== null) {
+      if (previousHeadersRaw === null) await SecureStore.deleteItemAsync(headersRef).catch(() => undefined);
+      else await SecureStore.setItemAsync(headersRef, previousHeadersRaw).catch(() => undefined);
+    }
     throw error;
   }
   return {
@@ -658,6 +683,7 @@ export async function saveProvider(input: {
     apiMode,
     apiKeyRef,
     createdAt: existing?.created_at ?? now,
+    customHeaderNames: nextHeaderNames,
   };
 }
 
@@ -678,6 +704,20 @@ export async function saveRetrievalApiKey(kind: RetrievalModelKind, apiKey: stri
   else await SecureStore.deleteItemAsync(`openfic.retrieval.${kind}`).catch(() => undefined);
 }
 
+function providerHeadersRef(providerId: string): string {
+  return `openfic.provider.headers.${providerId}`;
+}
+
+/** 读取某个供应商自定义请求头的名称和值；值只保存在 SecureStore。 */
+export async function getProviderCustomHeaders(provider: Pick<Provider, "id">): Promise<HttpHeader[]> {
+  try {
+    const raw = await SecureStore.getItemAsync(providerHeadersRef(provider.id));
+    return parseCustomHeadersJson(raw);
+  } catch {
+    return [];
+  }
+}
+
 export async function deleteProvider(provider: Provider): Promise<void> {
   const db = await getDatabase();
   await db.withExclusiveTransactionAsync(async (txn) => {
@@ -691,6 +731,7 @@ export async function deleteProvider(provider: Provider): Promise<void> {
     await txn.runAsync("DELETE FROM providers WHERE id = ?", provider.id);
   });
   await SecureStore.deleteItemAsync(provider.apiKeyRef).catch(() => undefined);
+  await SecureStore.deleteItemAsync(providerHeadersRef(provider.id)).catch(() => undefined);
 }
 
 /** 删除单个模型：默认模型指向它时清空设置，会话引用置空，供应商本身保留。 */
