@@ -1,4 +1,7 @@
+import { getProviderCustomHeaders } from "@/data/repositories";
 import type { Provider } from "@/types";
+
+import { mergeRequestHeaders } from "./custom-headers";
 
 export interface RemoteModel {
   id: string;
@@ -57,8 +60,12 @@ function uniqueModels(models: RemoteModel[]): RemoteModel[] {
 export async function fetchProviderModels(provider: Provider, apiKey: string): Promise<RemoteModel[]> {
   if (!apiKey.trim()) throw new Error("供应商没有可用的 API Key");
   const baseUrl = normalizeBaseUrl(provider.baseUrl);
+  const customHeaders = await getProviderCustomHeaders(provider);
   if (provider.type === "google-genai") {
-    const data = await fetchJson(`${baseUrl}/models?pageSize=1000`, { "x-goog-api-key": apiKey });
+    const data = await fetchJson(
+      `${baseUrl}/models?pageSize=1000`,
+      mergeRequestHeaders({ "x-goog-api-key": apiKey }, customHeaders),
+    );
     const models = Array.isArray(data.models) ? data.models : [];
     return uniqueModels(models.flatMap((item: unknown) => {
       if (!isRecord(item) || typeof item.name !== "string") return [];
@@ -69,17 +76,20 @@ export async function fetchProviderModels(provider: Provider, apiKey: string): P
     }));
   }
   if (provider.type === "anthropic") {
-    const data = await fetchJson(`${baseUrl}/models?limit=1000`, {
+    const data = await fetchJson(`${baseUrl}/models?limit=1000`, mergeRequestHeaders({
       "x-api-key": apiKey,
       "anthropic-version": "2023-06-01",
-    });
+    }, customHeaders));
     const models = Array.isArray(data.data) ? data.data : [];
     return uniqueModels(models.flatMap((item: unknown) => {
       if (!isRecord(item) || typeof item.id !== "string") return [];
       return [{ id: item.id, name: typeof item.display_name === "string" ? item.display_name : item.id }];
     }));
   }
-  const data = await fetchJson(`${baseUrl}/models`, { Authorization: `Bearer ${apiKey}` });
+  const data = await fetchJson(
+    `${baseUrl}/models`,
+    mergeRequestHeaders({ Authorization: `Bearer ${apiKey}` }, customHeaders),
+  );
   const models = Array.isArray(data.data) ? data.data : [];
   return uniqueModels(models.flatMap((item: unknown) => {
     if (!isRecord(item) || typeof item.id !== "string") return [];

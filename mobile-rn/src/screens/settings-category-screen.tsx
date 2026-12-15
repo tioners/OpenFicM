@@ -269,7 +269,7 @@ export function SettingsCategoryScreen({ category, onBack }: { category: Categor
     }
     Alert.alert(
       "从备份恢复",
-      "会用备份包覆盖当前全部作品、角色、世界书、笔记、文风和设置，无法撤销。建议先导出一份当前数据的备份。\n\nAPI Key 不在备份里，恢复后需要到“模型与供应商”和“联网搜索”里重新填写。",
+      "会用备份包覆盖当前全部作品、角色、世界书、笔记、文风和设置，无法撤销。建议先导出一份当前数据的备份。\n\nAPI Key 和自定义请求头不在备份里，恢复后需要到“模型与供应商”和“联网搜索”里重新填写或配置。",
       [
         { text: "取消", style: "cancel" },
         {

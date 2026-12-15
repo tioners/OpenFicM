@@ -149,6 +149,8 @@ export interface Provider {
   apiMode: OpenAiApiMode;
   apiKeyRef: string;
   createdAt: string;
+  /** 已配置的自定义请求头名称（值只保存在 SecureStore，不随 Provider 对象回传）。 */
+  customHeaderNames?: string[];
 }
 
 export interface Model {

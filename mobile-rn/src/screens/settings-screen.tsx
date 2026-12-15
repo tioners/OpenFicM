@@ -13,6 +13,7 @@ import {
   deleteModel,
   deleteProvider,
   getProviderApiKey,
+  getProviderCustomHeaders,
   getSetting,
   listModels,
   listProviders,
@@ -20,6 +21,7 @@ import {
   saveProvider,
   setSetting,
 } from "@/data/repositories";
+import { formatHeaderLines, parseHeaderLines, type HttpHeader } from "@/llm/custom-headers";
 import { fetchProviderModels, type RemoteModel } from "@/llm/model-catalog";
 import { DEFAULT_MAX_OUTPUT_TOKENS, MAX_CONFIGURED_OUTPUT_TOKENS } from "@/llm/limits";
 import type { RootStackParamList } from "@/navigation/types";
@@ -74,6 +76,7 @@ export function SettingsScreen() {
   const [baseUrl, setBaseUrl] = useState(providerDefaults["openai-compatible"].url);
   const [apiKey, setApiKey] = useState("");
   const [apiMode, setApiMode] = useState<OpenAiApiMode>("chat-completions");
+  const [customHeadersText, setCustomHeadersText] = useState("");
   const [selectedProviderId, setSelectedProviderId] = useState("");
   const [modelName, setModelName] = useState("");
   const [modelId, setModelId] = useState("");
@@ -91,6 +94,8 @@ export function SettingsScreen() {
   const [editProviderUrl, setEditProviderUrl] = useState("");
   const [editProviderApiMode, setEditProviderApiMode] = useState<OpenAiApiMode>("chat-completions");
   const [editProviderKey, setEditProviderKey] = useState("");
+  const [editProviderHeaders, setEditProviderHeaders] = useState("");
+  const [editProviderError, setEditProviderError] = useState<string | null>(null);
   const [savingProviderEdit, setSavingProviderEdit] = useState(false);
   const [editingModel, setEditingModel] = useState<Model | null>(null);
   const [editModelName, setEditModelName] = useState("");
@@ -153,8 +158,10 @@ export function SettingsScreen() {
     setSaving(true);
     setError(null);
     try {
-      const provider = await saveProvider({ name: providerName, type: providerType, baseUrl, apiKey, apiMode });
+      const customHeaders = parseHeaderLines(customHeadersText);
+      const provider = await saveProvider({ name: providerName, type: providerType, baseUrl, apiKey, apiMode, customHeaders });
       setApiKey("");
+      setCustomHeadersText("");
       setSelectedProviderId(provider.id);
       refreshData();
     } catch (saveError) {
@@ -278,20 +285,29 @@ export function SettingsScreen() {
     models.filter((model) => model.providerId === modelPickerProvider?.id).map((model) => model.modelId),
   ), [models, modelPickerProvider]);
 
-  const openProviderEdit = (provider: Provider) => {
-    setEditingProvider(provider);
-    setEditProviderName(provider.name);
-    setEditProviderUrl(provider.baseUrl);
-    setEditProviderApiMode(provider.apiMode);
-    setEditProviderKey("");
+  const openProviderEdit = async (provider: Provider) => {
     setError(null);
+    try {
+      const headers = await getProviderCustomHeaders(provider);
+      setEditingProvider(provider);
+      setEditProviderName(provider.name);
+      setEditProviderUrl(provider.baseUrl);
+      setEditProviderApiMode(provider.apiMode);
+      setEditProviderKey("");
+      setEditProviderHeaders(formatHeaderLines(headers));
+      setEditProviderError(null);
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : String(loadError));
+    }
   };
 
   const saveProviderEdit = async () => {
     if (!editingProvider || !editProviderName.trim() || !editProviderUrl.trim()) return;
     setSavingProviderEdit(true);
     setError(null);
+    setEditProviderError(null);
     try {
+      const customHeaders: HttpHeader[] = parseHeaderLines(editProviderHeaders);
       await saveProvider({
         id: editingProvider.id,
         name: editProviderName,
@@ -299,12 +315,13 @@ export function SettingsScreen() {
         baseUrl: editProviderUrl,
         apiKey: editProviderKey,
         apiMode: editProviderApiMode,
+        customHeaders,
       });
       setEditingProvider(null);
       await load();
       refreshData();
     } catch (editError) {
-      setError(editError instanceof Error ? editError.message : String(editError));
+      setEditProviderError(editError instanceof Error ? editError.message : String(editError));
     } finally {
       setSavingProviderEdit(false);
     }
@@ -449,6 +466,16 @@ export function SettingsScreen() {
           </>
         ) : null}
         <Field label="API Key" value={apiKey} onChangeText={setApiKey} autoCapitalize="none" secureTextEntry />
+        <Field
+          label="自定义请求头（可选）"
+          value={customHeadersText}
+          onChangeText={setCustomHeadersText}
+          autoCapitalize="none"
+          multiline
+          style={styles.headerInput}
+          placeholder={"每行一个 名称: 值\nX-Title: OpenFicM\nx-opencode-session: ses_xxx"}
+        />
+        <Text style={styles.fieldHint}>每行一个“名称: 值”，以 # 开头的行为注释。自定义请求头按供应商保存在本机安全存储，对模型请求和获取模型列表生效；同名时覆盖默认请求头。OpenCode Go 等需要会话标识的厂商可在这里填写 x-opencode-session。</Text>
         <Button label="保存供应商" onPress={() => void addProvider()} disabled={!providerName.trim() || !baseUrl.trim() || !apiKey.trim()} loading={saving} />
       </View>
 
@@ -462,6 +489,7 @@ export function SettingsScreen() {
                 {provider.type === "openai-compatible"
                   ? ` · ${provider.apiMode === "responses" ? "Responses API" : "Chat Completions"}`
                   : ""}
+                {provider.customHeaderNames?.length ? ` · ${provider.customHeaderNames.length} 个自定义请求头` : ""}
               </Text>
             </View>
             <View style={styles.providerActions}>
@@ -476,7 +504,7 @@ export function SettingsScreen() {
                   : <Ionicons name="cloud-download-outline" size={18} color={colors.primary} />}
                 <Text style={styles.fetchButtonText}>获取模型</Text>
               </Pressable>
-              <Pressable accessibilityLabel="编辑供应商" onPress={() => openProviderEdit(provider)} style={styles.iconButton}>
+              <Pressable accessibilityLabel="编辑供应商" onPress={() => void openProviderEdit(provider)} style={styles.iconButton}>
                 <Ionicons name="create-outline" size={20} color={colors.text} />
               </Pressable>
               <Pressable accessibilityLabel="删除供应商" onPress={() => {
@@ -635,6 +663,17 @@ export function SettingsScreen() {
                 </>
               ) : null}
               <Field label="API Key（留空保持原值）" value={editProviderKey} onChangeText={setEditProviderKey} autoCapitalize="none" secureTextEntry placeholder="不修改就留空" />
+              <Field
+                label="自定义请求头（每行一个 名称: 值）"
+                value={editProviderHeaders}
+                onChangeText={setEditProviderHeaders}
+                autoCapitalize="none"
+                multiline
+                style={styles.headerInput}
+                placeholder={"留空表示清除全部自定义请求头"}
+              />
+              <Text style={styles.fieldHint}>编辑时会带出已保存的请求头名称和值；清空并保存即删除全部自定义请求头。所有名称和值只保存在本机安全存储。</Text>
+              {editProviderError ? <Text style={styles.fieldError}>{editProviderError}</Text> : null}
               <Button label="保存修改" onPress={() => void saveProviderEdit()} disabled={!editProviderName.trim() || !editProviderUrl.trim()} loading={savingProviderEdit} />
             </ScrollView>
           </View>
@@ -700,6 +739,8 @@ const styles = themedStyles((colors) => StyleSheet.create({
   modelName: { color: colors.text, fontSize: 15, fontWeight: "600" },
   modelId: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
   fieldHint: { color: colors.textMuted, fontSize: 12, lineHeight: 18, marginTop: -spacing.sm },
+  fieldError: { color: colors.danger, fontSize: 12, lineHeight: 18 },
+  headerInput: { minHeight: 84 },
   providerChoices: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   choice: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md },
   choiceActive: { borderColor: colors.primary, backgroundColor: colors.primarySoft },

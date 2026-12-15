@@ -8,7 +8,7 @@ const root = fileURLToPath(new URL('../src/', import.meta.url));
 const encode = text => 'data:text/javascript;base64,' + Buffer.from(text).toString('base64');
 const stub = {
   '@/agent/tools': `export const agentTools = [{name:'read_chapter',description:'read',parameters:{}},{name:'edit_chapter',description:'edit',parameters:{}},{name:'activate_skill',description:'skill',parameters:{}},{name:'ask_user',description:'catalog ask',parameters:{type:'object'}}]; export async function executeAgentTool(projectId,name,args){const f=globalThis.__fixture;f.executions.push({projectId,name,args});return {ok:true};}`,
-  '@/data/repositories': `export async function getSetting(key){return globalThis.__fixture.settings.get(key)??null} export async function setSetting(key,value){globalThis.__fixture.settings.set(key,value)}`,
+  '@/data/repositories': `export async function getSetting(key){return globalThis.__fixture.settings.get(key)??null} export async function setSetting(key,value){globalThis.__fixture.settings.set(key,value)} export async function getProviderCustomHeaders(){return []}`,
   '@/data/workspace-repositories': `export async function listAttachments(){return []} export async function listSearchProviders(){return []}`,
   '@/lib/id': `let id=0;export function createId(){return 'test-id-'+(++id)}`,
   '@/llm/client': `export async function getConnectionRetrySettings(){const f=globalThis.__fixture;return {requestTimeoutMs:1000,maxServerErrorAttempts:f.maxServerErrorAttempts??2,maxRateLimitAttempts:f.maxRateLimitAttempts??3}}`,

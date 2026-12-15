@@ -1,7 +1,7 @@
 import type { AgentRunResult, runAgent } from "@/agent/runtime";
 import { agentTools, executeAgentTool } from "@/agent/tools";
 import { toolsForAgent } from "@/agent/tool-selection";
-import { getSetting, setSetting } from "@/data/repositories";
+import { getProviderCustomHeaders, getSetting, setSetting } from "@/data/repositories";
 import { listAttachments, listSearchProviders } from "@/data/workspace-repositories";
 import { createId } from "@/lib/id";
 import { getConnectionRetrySettings } from "@/llm/client";
@@ -119,7 +119,8 @@ export async function runCliAgent(input: Input): Promise<AgentRunResult> {
     const statuses = await getHarnessStatuses();
     assertKernelAvailable(input.kernel, statuses);
     cancelled(input.signal);
-    const profile = buildCliApiProfile(input.kernel, { providerType: input.selection.provider.type, apiMode: input.selection.provider.apiMode, baseUrl: input.selection.provider.baseUrl, modelId: input.selection.model.modelId });
+    const customHeaders = await getProviderCustomHeaders(input.selection.provider);
+    const profile = buildCliApiProfile(input.kernel, { providerType: input.selection.provider.type, apiMode: input.selection.provider.apiMode, baseUrl: input.selection.provider.baseUrl, modelId: input.selection.model.modelId, customHeaders });
     const launchEnvironment = buildCliSecretEnvironment(profile, input.selection.apiKey);
     const [agents, rules, skills, permissions, activeAgentId, retry, searchProviders, attachments, webFetch, manageSkills] = await Promise.all([
       getAgentDefinitions(), getAgentRules(), getAgentSkills(), getToolPermissions(), getSetting("agent.activeDefinitionId"), getConnectionRetrySettings(),

@@ -141,6 +141,33 @@ test('unknown CLI kernels fail closed rather than defaulting to Codex', () => {
   for (const kernel of ['native', 'unknown', null]) assert.throws(() => api.buildCliApiProfile(kernel, gpt), /未知的 CLI/);
 });
 
+test('Codex CLI profile forwards custom HTTP headers as TOML http_headers', () => {
+  const profile = api.buildCliApiProfile('codex', {
+    ...gpt,
+    customHeaders: [
+      { key: 'x-opencode-session', value: 'ses_abc' },
+      { key: 'X-Title', value: 'OpenFicM "quoted"' },
+    ],
+  });
+  assert.ok(profile.settingsContent.includes(
+    'http_headers = { "x-opencode-session" = "ses_abc", "X-Title" = "OpenFicM \\"quoted\\"" }',
+  ));
+  assert.ok(profile.settingsContent.indexOf('requires_openai_auth = false') < profile.settingsContent.indexOf('http_headers = {'));
+  assert.ok(profile.settingsContent.indexOf('http_headers = {') < profile.settingsContent.indexOf('[agents]'));
+});
+
+test('Codex profile without custom headers keeps the previous config unchanged', () => {
+  const profile = api.buildCliApiProfile('codex', gpt);
+  assert.equal(profile.settingsContent.includes('http_headers'), false);
+});
+
+test('invalid custom HTTP headers are rejected before building CLI profiles', () => {
+  assert.throws(
+    () => api.buildCliApiProfile('codex', { ...gpt, customHeaders: [{ key: 'Bad Header', value: 'x' }] }),
+    /请求头名称无效/,
+  );
+});
+
 const protocol = await import(moduleUrl(path.join(root, 'protocol-client.ts')));
 test('Codex mobile config disables code host, arbitrary execution and built-in delegates', () => {
  const profile=api.buildCliApiProfile('codex',gpt);
