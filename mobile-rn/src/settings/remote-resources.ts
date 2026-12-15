@@ -151,6 +151,11 @@ export interface RuntimeResourceState {
   missing: ResourceItemState[];
 }
 
+export interface RuntimeResourceOptions {
+  /** 当前实际需要的本地 GGUF 模型；使用云端嵌入/重排时可以省略对应项。 */
+  localModels?: LocalModelKind[];
+}
+
 export interface ResourceInstallProgress {
   stage: ResourceItemState["id"] | "complete";
   label: string;
@@ -466,14 +471,20 @@ async function downloadModel(kind: LocalModelKind, onProgress?: (progress: Resou
   throw lastError instanceof Error ? lastError : new Error(`${info.name} 下载失败`);
 }
 
-export async function getRuntimeResourceState(): Promise<RuntimeResourceState> {
+export async function getRuntimeResourceState(
+  options: RuntimeResourceOptions = {},
+): Promise<RuntimeResourceState> {
+  const localModels = options.localModels ?? ["embedding", "rerank"];
   const [catalog, ohStory, lorn, embedding, rerank] = await Promise.all([
     getInstalledOpenFicMCatalog(),
     getInstalledOhStoryPackage(),
     getInstalledLornStylePackage(),
-    verifyModel("embedding"),
-    verifyModel("rerank"),
+    localModels.includes("embedding") ? verifyModel("embedding") : Promise.resolve(null),
+    localModels.includes("rerank") ? verifyModel("rerank") : Promise.resolve(null),
   ]);
+  const modelItems = [embedding, rerank].filter(
+    (item): item is ResourceItemState => item !== null,
+  );
   const items: ResourceItemState[] = [
     {
       id: "openficm-content",
@@ -493,8 +504,7 @@ export async function getRuntimeResourceState(): Promise<RuntimeResourceState> {
       status: lorn ? "ready" : "missing",
       detail: lorn ? `${lorn.commitSha.slice(0, 8)} · ${lorn.skills.length} 个技能` : "尚未安装",
     },
-    embedding,
-    rerank,
+    ...modelItems,
   ];
   const missing = items.filter((item) => item.status !== "ready");
   return { ready: missing.length === 0, items, missing };
@@ -502,8 +512,10 @@ export async function getRuntimeResourceState(): Promise<RuntimeResourceState> {
 
 export async function installMissingRuntimeResources(
   onProgress?: (progress: ResourceInstallProgress) => void,
+  options: RuntimeResourceOptions = {},
 ): Promise<RuntimeResourceState> {
-  const before = await getRuntimeResourceState();
+  const localModels = options.localModels ?? ["embedding", "rerank"];
+  const before = await getRuntimeResourceState({ localModels });
   const errors: string[] = [];
   const run = async (label: string, task: () => Promise<void>) => {
     try {
@@ -531,19 +543,20 @@ export async function installMissingRuntimeResources(
   }
 
   const missingModelBytes = before.missing
-    .filter((item): item is ResourceItemState & { id: LocalModelKind } => item.id === "embedding" || item.id === "rerank")
+    .filter((item): item is ResourceItemState & { id: LocalModelKind } =>
+      (item.id === "embedding" || item.id === "rerank") && localModels.includes(item.id))
     .reduce((total, item) => total + LOCAL_MODEL_INFO[item.id].bytes, 0);
   if (missingModelBytes && Paths.availableDiskSpace < missingModelBytes + DOWNLOAD_SPACE_RESERVE) {
     errors.push(`本地模型：存储空间不足，至少需要 ${Math.ceil((missingModelBytes + DOWNLOAD_SPACE_RESERVE) / 1024 / 1024)} MB 可用空间`);
   } else {
-    for (const kind of ["embedding", "rerank"] as const) {
+    for (const kind of localModels) {
       if (before.missing.some((item) => item.id === kind)) {
         await run(LOCAL_MODEL_INFO[kind].name, () => downloadModel(kind, onProgress));
       }
     }
   }
 
-  const after = await getRuntimeResourceState();
+  const after = await getRuntimeResourceState({ localModels });
   if (errors.length || !after.ready) {
     const missing = after.missing.map((item) => item.label).join("、");
     throw new Error([...errors, missing ? `仍缺少：${missing}` : ""].filter(Boolean).join("\n"));

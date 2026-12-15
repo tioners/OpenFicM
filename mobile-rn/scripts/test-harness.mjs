@@ -12,6 +12,7 @@ const scripts = [
   'test-llm-streams.mjs',
   'test-oh-story-updater.mjs',
   'test-agent-efficiency.mjs',
+  'test-cloud-retrieval.mjs',
 ];
 for (const script of scripts) {
   console.log(`\n=== ${script} ===`);

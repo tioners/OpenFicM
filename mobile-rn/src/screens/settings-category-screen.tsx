@@ -43,12 +43,14 @@ import {
 } from "@/settings/config";
 import { clearProjectIndex, getProjectIndexStats, indexProject } from "@/search/indexer";
 import { getLocalModelStatus, warmUpLocalModels } from "@/search/local-models";
+import { RetrievalModelsSection } from "@/screens/retrieval-models-section";
 import {
   getRuntimeResourceState,
   installMissingRuntimeResources,
   LOCAL_MODEL_INFO,
   type RuntimeResourceState,
 } from "@/settings/remote-resources";
+import { requiredLocalModelKinds } from "@/settings/index-requirements";
 import {
   checkOhStoryRelease,
   compareOhStoryVersions,
@@ -312,7 +314,7 @@ export function SettingsCategoryScreen({ category, onBack }: { category: Categor
     setLoading(true);
     setError(null);
     try {
-      const [nextIndex, nextRules, nextSkills, nextAgents, nextPermissions, active, history, limitMode, tokenLimit, overflow, compress, prune, maxIterationsValue, subagentPresetValue, autoSave, fontSize, timeout, attempts, serverAttempts, rateLimitAttempts, retryOnTimeoutValue, streamValue, nextModels, nextOhStoryState, nextResourceState] = await Promise.all([
+      const [nextIndex, nextRules, nextSkills, nextAgents, nextPermissions, active, history, limitMode, tokenLimit, overflow, compress, prune, maxIterationsValue, subagentPresetValue, autoSave, fontSize, timeout, attempts, serverAttempts, rateLimitAttempts, retryOnTimeoutValue, streamValue, nextModels, nextOhStoryState] = await Promise.all([
         getIndexSettings(),
         getAgentRules(),
         getAgentSkills(),
@@ -337,7 +339,6 @@ export function SettingsCategoryScreen({ category, onBack }: { category: Categor
         getSetting("connections.streamResponses"),
         listModels(),
         getOhStoryUpdateState(),
-        getRuntimeResourceState(),
       ]);
       setAppUpdate(await getLastAppUpdateCheck());
       setIndexSettings(nextIndex);
@@ -371,7 +372,7 @@ export function SettingsCategoryScreen({ category, onBack }: { category: Categor
       setStreamResponses(streamValue !== "false");
       setAvailableModels(nextModels);
       setOhStoryState(nextOhStoryState);
-      setResourceState(nextResourceState);
+      setResourceState(await getRuntimeResourceState({ localModels: requiredLocalModelKinds(nextIndex) }));
       if (projectId) setIndexStats(await getProjectIndexStats(projectId));
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : String(loadError));
@@ -418,33 +419,49 @@ export function SettingsCategoryScreen({ category, onBack }: { category: Categor
     setError(null);
     setResourceProgress("准备一键拉取运行资源…");
     try {
+      const localModels = requiredLocalModelKinds(await getIndexSettings());
       const next = await installMissingRuntimeResources((item) => {
         if (item.totalBytes && item.totalBytes > 0 && item.bytesWritten !== undefined) {
           setResourceProgress(`${item.label} · ${Math.min(100, Math.round(item.bytesWritten / item.totalBytes * 100))}%`);
         } else {
           setResourceProgress(item.total > 1 ? `${item.label} · ${item.completed}/${item.total}` : item.label);
         }
-      });
+      }, { localModels });
       setResourceState(next);
-      setResourceProgress("正在预热本地检索模型…");
-      await warmUpLocalModels();
+      if (localModels.length) {
+        setResourceProgress("正在预热本地检索模型…");
+        await warmUpLocalModels(localModels);
+      }
       setResourceProgress("全部运行资源已就绪");
     } catch (resourceError) {
       setError(resourceError instanceof Error ? resourceError.message : String(resourceError));
-      setResourceState(await getRuntimeResourceState().catch(() => null));
+      setResourceState(await getRuntimeResourceState({ localModels: requiredLocalModelKinds(await getIndexSettings()) }).catch(() => null));
     } finally {
       setResourceBusy(false);
     }
   };
 
-  const saveIndex = async (next: IndexSettings) => {
+  const saveIndex = async (next: IndexSettings): Promise<boolean> => {
+    const localModelNeedsChanged = next.embeddingBackend !== indexSettings.embeddingBackend
+      || next.rerankBackend !== indexSettings.rerankBackend
+      || next.rerankEnabled !== indexSettings.rerankEnabled;
     setSaving(true);
     setError(null);
     try {
       await saveIndexSettings(next);
-      setIndexSettings(await getIndexSettings());
+      const saved = await getIndexSettings();
+      setIndexSettings(saved);
+      if (localModelNeedsChanged) {
+        try {
+          setResourceState(await getRuntimeResourceState({ localModels: requiredLocalModelKinds(saved) }));
+        } catch {
+          // 资源状态刷新失败不影响索引配置保存，下次进入设置页会重新检查。
+        }
+      }
+      return true;
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : String(saveError));
+      return false;
     } finally {
       setSaving(false);
     }
@@ -733,8 +750,9 @@ export function SettingsCategoryScreen({ category, onBack }: { category: Categor
       ) : null}
       {category === "index" ? (
         <View style={styles.section}>
-          <ToggleRow label="启用本地语义索引" value={indexSettings.enabled} onChange={(value) => void saveIndex({ ...indexSettings, enabled: value })} />
-          <ToggleRow label="启用本地重排模型" value={indexSettings.rerankEnabled} onChange={(value) => void saveIndex({ ...indexSettings, rerankEnabled: value })} />
+          <ToggleRow label="启用语义索引" value={indexSettings.enabled} onChange={(value) => void saveIndex({ ...indexSettings, enabled: value })} />
+          <ToggleRow label="启用重排" value={indexSettings.rerankEnabled} onChange={(value) => void saveIndex({ ...indexSettings, rerankEnabled: value })} />
+          <RetrievalModelsSection settings={indexSettings} onSave={saveIndex} onError={setError} />
           <Field label="分块大小（字符）" value={String(indexSettings.chunkSize)} onChangeText={(value) => setIndexSettings({ ...indexSettings, chunkSize: Number(value) || 120 })} onBlur={() => void saveIndex(indexSettings)} keyboardType="number-pad" />
           <Field label="分块重叠（字符）" value={String(indexSettings.chunkOverlap)} onChangeText={(value) => setIndexSettings({ ...indexSettings, chunkOverlap: Number(value) || 0 })} onBlur={() => void saveIndex(indexSettings)} keyboardType="number-pad" />
           <Field label="召回数量" value={String(indexSettings.retrievalTopK)} onChangeText={(value) => setIndexSettings({ ...indexSettings, retrievalTopK: Number(value) || 1 })} onBlur={() => void saveIndex(indexSettings)} keyboardType="number-pad" />
@@ -991,6 +1009,7 @@ export function SettingsCategoryScreen({ category, onBack }: { category: Categor
           <SettingRow label="重排模型" value={`${LOCAL_MODEL_INFO.rerank.name} · 约 209 MB`} />
           <SettingRow label="当前加载状态" value={`嵌入：${getLocalModelStatus().embeddingLoaded ? "已加载" : "未加载"} · 重排：${getLocalModelStatus().rerankLoaded ? "已加载" : "未加载"}`} />
           <SettingRow label="运行资源状态" value={resourceState?.ready ? "完整" : `缺少 ${resourceState?.missing.length ?? "未知"} 项`} />
+          <Text style={styles.sectionHint}>只有索引设置选择本地模型时才需要下载并预热对应的 GGUF；使用云端嵌入/重排 API 时可以跳过本地模型。</Text>
           <Button label={resourceBusy ? "拉取中" : "一键拉取缺失资源"} onPress={() => void downloadResources()} disabled={resourceBusy} loading={resourceBusy} />
           {resourceProgress ? <Text style={styles.progressText}>{resourceProgress}</Text> : null}
           <Button label="清除当前作品索引" variant="secondary" onPress={() => {
