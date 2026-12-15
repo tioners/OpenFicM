@@ -665,6 +665,19 @@ export async function getProviderApiKey(provider: Provider): Promise<string> {
   return (await SecureStore.getItemAsync(provider.apiKeyRef)) ?? "";
 }
 
+export type RetrievalModelKind = "embedding" | "rerank";
+
+/** 云端嵌入 / 重排 API 的 Key 与模型供应商 Key 一样只保存在 SecureStore，不进 SQLite 备份。 */
+export async function getRetrievalApiKey(kind: RetrievalModelKind): Promise<string> {
+  return (await SecureStore.getItemAsync(`openfic.retrieval.${kind}`)) ?? "";
+}
+
+export async function saveRetrievalApiKey(kind: RetrievalModelKind, apiKey: string): Promise<void> {
+  const value = apiKey.trim();
+  if (value) await SecureStore.setItemAsync(`openfic.retrieval.${kind}`, value);
+  else await SecureStore.deleteItemAsync(`openfic.retrieval.${kind}`).catch(() => undefined);
+}
+
 export async function deleteProvider(provider: Provider): Promise<void> {
   const db = await getDatabase();
   await db.withExclusiveTransactionAsync(async (txn) => {

@@ -8,21 +8,23 @@
 - `llm/client.ts` 将 OpenAI-compatible、Gemini 和 Anthropic 的请求/响应格式归一为 Agent turn。
 - `agent` 只调用本地仓储工具，不依赖桌面端后端。
 - `markdown/` 与 `components/markdown-view.tsx` 负责把助手回复渲染成移动端友好的 Markdown：`markdown-it`（纯 JS，无原生依赖）解析成 token，渲染层再转成 RN 组件。`html: false`，链接只放行 http/https/mailto，图片不加载远程资源。
-- `search` 使用首次启动后下载到应用私有目录的 GGUF 嵌入和重排模型，为章节、角色和世界书建立本地向量索引。
+- `search` 为章节、角色和世界书建立向量索引；嵌入和重排可以按索引设置选择本地 GGUF 模型或云端 API（OpenAI 兼容、Cohere、Gemini、Voyage、DashScope、NVIDIA 等协议）。
 - `settings` 保存索引、上下文、工具权限、规则、技能和智能体配置。
 
 ## 网络边界
 
-应用本身没有本地 HTTP 服务，也没有 Socket.IO 连接。网络请求只由模型客户端发往用户配置的 Base URL。Base URL 和 API Key 都在调用前经过校验；模型响应按 HTTP 状态和 JSON 格式处理，并设置 120 秒超时。
+应用本身没有本地 HTTP 服务，也没有 Socket.IO 连接。网络请求只由模型客户端发往用户配置的 Base URL；索引设置选择云端嵌入/重排后，相应请求也只会发往用户为该能力配置的 API 地址。Base URL 和 API Key 都在调用前经过校验；模型响应按 HTTP 状态和 JSON 格式处理，并设置 120 秒超时（云端嵌入/重排单次请求默认 30 秒超时，嵌入按批量拆分）。
 
 运行资源下载是显式网络入口：OpenFicM 基础 catalog 与 Lorn 移动目录绑定不可变 commit `186e7b0f04a7b183161784262c3259d6b42785ea` 并校验固定 SHA-256，oh-story 通过正式 Release 获取，Lorn 原版蒸馏 Skill 绑定固定 commit `5acd34586d5d241193bd36ceed9341f7f482ea3b`，两个 GGUF 模型从固定 Hugging Face 仓库获取。所有下载都限制大小；模型写入 `.download` 临时文件，完成大小和 SHA-256 校验后才移动到正式路径。远程仓库中的脚本、Hook、Git 配置、浏览器自动化与其他文件均不会下载或执行。
 
-## 本地检索
+## 语义检索
 
 - bge-small-zh-v1.5-q4_k_m.gguf 负责生成中文查询和资料向量。
 - bge-reranker-base-q4_k_m.gguf 对召回候选进行本地重排。
 - 两个模型均通过 llama.rn 在 CPU 上运行，首次启动资源完整后自动预热加载；高级设置只显示状态和一键修复入口，不再提供手动预热/释放按钮。
-- SQLite 只保存向量分块和来源元数据，索引可单独清除或重建。
+- 在“设置 → 索引”中可以把嵌入或重排切换为云端 API：按协议适配 OpenAI 兼容 `/embeddings`、Cohere `/embed`、Gemini `batchEmbedContents`、通用 `/rerank`、Voyage、DashScope 原生 text-rerank 和 NVIDIA NIM。云运营商只是模板，Base URL 与模型可自由修改；API Key 保存在 SecureStore。
+- 只要求当前实际使用的本地模型：云端嵌入/重排不需要下载对应 GGUF；首次启动页可跳过本地模型，高级设置的“一键拉取缺失资源”只下载当前需要的资源。
+- `index.embeddingSignature` 记录嵌入协议、地址、模型和维度；变化后自动清空全部旧向量，避免不同模型的向量混用。SQLite 只保存向量分块和来源元数据，索引可单独清除或重建。
 
 ## Android 适配
 

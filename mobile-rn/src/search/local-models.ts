@@ -1,5 +1,5 @@
 import { initLlama, type LlamaContext } from "llama.rn";
-import { getLocalModelFile, LOCAL_MODEL_INFO } from "@/settings/remote-resources";
+import { getLocalModelFile, LOCAL_MODEL_INFO, type LocalModelKind } from "@/settings/remote-resources";
 
 const QUERY_PREFIX = "为这个句子生成表示以用于检索相关文章：";
 const MAX_MODEL_INPUT_CHARACTERS = 440;
@@ -96,9 +96,9 @@ export function getLocalModelStatus(): {
   };
 }
 
-export async function warmUpLocalModels(): Promise<void> {
-  await getEmbeddingContext();
-  await getRerankContext();
+export async function warmUpLocalModels(kinds: LocalModelKind[] = ["embedding", "rerank"]): Promise<void> {
+  if (kinds.includes("embedding")) await getEmbeddingContext();
+  if (kinds.includes("rerank")) await getRerankContext();
 }
 
 export async function releaseLocalModels(): Promise<void> {

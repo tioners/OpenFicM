@@ -21,6 +21,8 @@ import { colors, getThemeMode, setSystemScheme, setThemeMode, useResolvedScheme,
 import { themedStyles } from "@/themed-styles";
 import { getSetting } from "@/data/repositories";
 import { installMissingRuntimeResources, getRuntimeResourceState, type RuntimeResourceState } from "@/settings/remote-resources";
+import { getIndexSettings, saveIndexSettings } from "@/settings/config";
+import { requiredLocalModelKinds } from "@/settings/index-requirements";
 import { warmUpLocalModels } from "@/search/local-models";
 
 const Tab = createBottomTabNavigator<RootTabParamList>();
@@ -119,16 +121,19 @@ function RuntimeResourceGate() {
     setWarmed(false);
     setError(null);
     try {
-      const next = await getRuntimeResourceState();
+      const localModels = requiredLocalModelKinds(await getIndexSettings());
+      const next = await getRuntimeResourceState({ localModels });
       setState(next);
       if (!next.ready) {
         setProgress("部分运行资源尚未安装");
         return;
       }
-      setProgress("正在预热本地检索模型…");
-      await warmUpLocalModels();
+      if (localModels.length) {
+        setProgress("正在预热本地检索模型…");
+        await warmUpLocalModels(localModels);
+      }
       setWarmed(true);
-      setProgress("本地检索模型已就绪");
+      setProgress(localModels.length ? "本地检索模型已就绪" : "运行资源已就绪");
     } catch (checkError) {
       setError(checkError instanceof Error ? checkError.message : String(checkError));
       setProgress("运行资源检查失败");
@@ -147,6 +152,7 @@ function RuntimeResourceGate() {
     setError(null);
     setProgress("准备一键拉取运行资源…");
     try {
+      const localModels = requiredLocalModelKinds(await getIndexSettings());
       const next = await installMissingRuntimeResources((item) => {
         if (item.totalBytes && item.totalBytes > 0 && item.bytesWritten !== undefined) {
           const percent = Math.min(100, Math.round(item.bytesWritten / item.totalBytes * 100));
@@ -154,10 +160,12 @@ function RuntimeResourceGate() {
         } else {
           setProgress(item.total > 1 ? `${item.label} · ${item.completed}/${item.total}` : item.label);
         }
-      });
+      }, { localModels });
       setState(next);
-      setProgress("正在预热本地检索模型…");
-      await warmUpLocalModels();
+      if (localModels.length) {
+        setProgress("正在预热本地检索模型…");
+        await warmUpLocalModels(localModels);
+      }
       setWarmed(true);
       setProgress("全部运行资源已就绪");
     } catch (downloadError) {
@@ -170,8 +178,30 @@ function RuntimeResourceGate() {
     }
   };
 
+  const useCloudRetrieval = async () => {
+    setBusy(true);
+    setWarmed(false);
+    setError(null);
+    setProgress("正在切换为云端检索模型配置…");
+    try {
+      const current = await getIndexSettings();
+      await saveIndexSettings({
+        ...current,
+        embeddingBackend: "api",
+        rerankBackend: "api",
+        rerankEnabled: false,
+      });
+      await checkAndWarm();
+    } catch (switchError) {
+      setError(switchError instanceof Error ? switchError.message : String(switchError));
+      setProgress("切换云端检索失败");
+      setBusy(false);
+    }
+  };
+
   if (!state?.ready || !warmed) {
     const resourcesReady = state?.ready === true;
+    const hasMissingLocalModels = state?.missing.some((item) => item.id === "embedding" || item.id === "rerank") ?? false;
     return (
       <View style={styles.resourceGate}>
         <StatusBar style={statusBarStyle} />
@@ -195,6 +225,14 @@ function RuntimeResourceGate() {
         <Pressable accessibilityRole="button" disabled={busy} onPress={() => void checkAndWarm()} style={styles.retryResourceButton}>
           <Text style={styles.retryResourceText}>重新检查</Text>
         </Pressable>
+        {hasMissingLocalModels ? (
+          <>
+            <Text style={styles.resourceProgress}>不想下载约 225 MB 的本地模型？可以跳过，进入后在“设置 → 索引”配置云端嵌入/重排 API。</Text>
+            <Pressable accessibilityRole="button" disabled={busy} onPress={() => void useCloudRetrieval()} style={styles.retryResourceButton}>
+              <Text style={styles.retryResourceText}>使用云端 API（跳过本地模型）</Text>
+            </Pressable>
+          </>
+        ) : null}
       </View>
     );
   }

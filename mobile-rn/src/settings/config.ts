@@ -1,4 +1,12 @@
 import { getSetting, setSetting } from "@/data/repositories";
+import {
+  DEFAULT_EMBEDDING_API,
+  DEFAULT_RERANK_API,
+  type EmbeddingApiConfig,
+  type EmbeddingProtocol,
+  type RerankApiConfig,
+  type RerankProtocol,
+} from "@/search/remote-models";
 
 import {
   LORN_STYLE_SKILL_IDS,
@@ -23,6 +31,12 @@ export interface IndexSettings {
   retrievalTopK: number;
   rerankTopK: number;
   rerankEnabled: boolean;
+  /** 嵌入向量由本地 GGUF 模型还是云端 API 生成。 */
+  embeddingBackend: "local" | "api";
+  embeddingApi: EmbeddingApiConfig;
+  /** 重排由本地 GGUF 模型还是云端 API 计算。 */
+  rerankBackend: "local" | "api";
+  rerankApi: RerankApiConfig;
 }
 
 export interface AgentRule {
@@ -62,6 +76,10 @@ export const DEFAULT_INDEX_SETTINGS: IndexSettings = {
   retrievalTopK: 8,
   rerankTopK: 5,
   rerankEnabled: true,
+  embeddingBackend: "local",
+  embeddingApi: DEFAULT_EMBEDDING_API,
+  rerankBackend: "local",
+  rerankApi: DEFAULT_RERANK_API,
 };
 
 export const TOOL_CATALOG = [
@@ -150,9 +168,48 @@ function boundedInteger(value: unknown, fallback: number, minimum: number, maxim
     : fallback;
 }
 
+const EMBEDDING_PROTOCOLS: EmbeddingProtocol[] = ["openai", "cohere", "gemini"];
+const RERANK_PROTOCOLS: RerankProtocol[] = ["standard", "voyage", "dashscope", "nvidia"];
+
+function parseEmbeddingApiConfig(value: unknown): EmbeddingApiConfig {
+  const record = isRecord(value) ? value : {};
+  const protocol = typeof record.protocol === "string" && (EMBEDDING_PROTOCOLS as string[]).includes(record.protocol)
+    ? record.protocol as EmbeddingProtocol
+    : DEFAULT_EMBEDDING_API.protocol;
+  const dimensions = typeof record.dimensions === "number"
+    && Number.isInteger(record.dimensions) && record.dimensions >= 1 && record.dimensions <= 16384
+    ? record.dimensions
+    : null;
+  return {
+    protocol,
+    baseUrl: typeof record.baseUrl === "string" ? record.baseUrl : "",
+    model: typeof record.model === "string" ? record.model : "",
+    dimensions,
+    batchSize: boundedInteger(record.batchSize, DEFAULT_EMBEDDING_API.batchSize, 1, 128),
+  };
+}
+
+function parseRerankApiConfig(value: unknown): RerankApiConfig {
+  const record = isRecord(value) ? value : {};
+  const protocol = typeof record.protocol === "string" && (RERANK_PROTOCOLS as string[]).includes(record.protocol)
+    ? record.protocol as RerankProtocol
+    : DEFAULT_RERANK_API.protocol;
+  return {
+    protocol,
+    baseUrl: typeof record.baseUrl === "string" ? record.baseUrl : "",
+    model: typeof record.model === "string" ? record.model : "",
+  };
+}
+
 export async function getIndexSettings(): Promise<IndexSettings> {
   const value = await readJson("index.settings");
-  if (!isRecord(value)) return DEFAULT_INDEX_SETTINGS;
+  if (!isRecord(value)) {
+    return {
+      ...DEFAULT_INDEX_SETTINGS,
+      embeddingApi: { ...DEFAULT_EMBEDDING_API },
+      rerankApi: { ...DEFAULT_RERANK_API },
+    };
+  }
   const chunkSize = boundedInteger(value.chunkSize, DEFAULT_INDEX_SETTINGS.chunkSize, 120, 440);
   const chunkOverlap = boundedInteger(value.chunkOverlap, DEFAULT_INDEX_SETTINGS.chunkOverlap, 0, chunkSize - 1);
   return {
@@ -164,6 +221,10 @@ export async function getIndexSettings(): Promise<IndexSettings> {
     rerankEnabled: typeof value.rerankEnabled === "boolean"
       ? value.rerankEnabled
       : DEFAULT_INDEX_SETTINGS.rerankEnabled,
+    embeddingBackend: value.embeddingBackend === "api" ? "api" : "local",
+    embeddingApi: parseEmbeddingApiConfig(value.embeddingApi),
+    rerankBackend: value.rerankBackend === "api" ? "api" : "local",
+    rerankApi: parseRerankApiConfig(value.rerankApi),
   };
 }
 
@@ -183,6 +244,10 @@ export async function saveIndexSettings(settings: IndexSettings): Promise<void> 
     retrievalTopK: boundedInteger(settings.retrievalTopK, DEFAULT_INDEX_SETTINGS.retrievalTopK, 1, 20),
     rerankTopK: boundedInteger(settings.rerankTopK, DEFAULT_INDEX_SETTINGS.rerankTopK, 1, 12),
     rerankEnabled: Boolean(settings.rerankEnabled),
+    embeddingBackend: settings.embeddingBackend === "api" ? "api" : "local",
+    embeddingApi: parseEmbeddingApiConfig(settings.embeddingApi),
+    rerankBackend: settings.rerankBackend === "api" ? "api" : "local",
+    rerankApi: parseRerankApiConfig(settings.rerankApi),
   });
 }
 

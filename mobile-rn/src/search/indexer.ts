@@ -1,15 +1,25 @@
 import { getDatabase } from "@/data/database";
 import {
   getOrCreateWorldInfo,
+  getRetrievalApiKey,
   listChapters,
   listCharacters,
   listWorldInfoEntries,
 } from "@/data/repositories";
 import { createId } from "@/lib/id";
 import { getIndexSettings, type IndexSettings } from "@/settings/config";
+import { LOCAL_MODEL_INFO } from "@/settings/remote-resources";
 import type { IndexSourceType, LocalSearchResult } from "@/types";
 
-import { embedPassage, embedQuery, rerankDocuments } from "./local-models";
+import { embedPassage, embedQuery, rerankDocuments as rerankDocumentsLocal } from "./local-models";
+import {
+  assertEmbeddingApiConfig,
+  assertRerankApiConfig,
+  embedTexts,
+  rerankDocumentsRemote,
+  type EmbeddingApiConfig,
+  type RerankApiConfig,
+} from "./remote-models";
 
 type IndexSource = {
   type: IndexSourceType;
@@ -51,9 +61,70 @@ export interface IndexSummary {
 const SEARCH_INDEX_MAX_DURATION_MS = 8_000;
 const SEARCH_INDEX_MAX_CHUNKS = 24;
 const INDEX_CANCELLED_MESSAGE = "已取消本次任务";
+const EMBEDDING_SIGNATURE_SETTING_KEY = "index.embeddingSignature";
+
+type EmbeddingRuntime =
+  | { mode: "local"; signature: string }
+  | { mode: "api"; signature: string; config: EmbeddingApiConfig; apiKey: string };
+
+type RerankRuntime =
+  | { mode: "local" }
+  | { mode: "api"; config: RerankApiConfig; apiKey: string };
 
 function throwIfIndexAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw new Error(INDEX_CANCELLED_MESSAGE);
+}
+
+function localEmbeddingSignature(): string {
+  return `local|${LOCAL_MODEL_INFO.embedding.fileName}`;
+}
+
+function embeddingSignature(settings: IndexSettings): string {
+  if (settings.embeddingBackend === "api") {
+    const api = settings.embeddingApi;
+    return `api|${api.protocol}|${api.baseUrl.trim()}|${api.model.trim()}|${api.dimensions ?? ""}`;
+  }
+  return localEmbeddingSignature();
+}
+
+async function resolveEmbeddingRuntime(settings: IndexSettings): Promise<EmbeddingRuntime> {
+  const signature = embeddingSignature(settings);
+  if (settings.embeddingBackend !== "api") return { mode: "local", signature };
+  assertEmbeddingApiConfig(settings.embeddingApi);
+  const apiKey = await getRetrievalApiKey("embedding");
+  if (!apiKey.trim()) throw new Error("云端嵌入模型尚未配置 API Key，请到“设置 → 索引”填写并保存");
+  return { mode: "api", signature, config: settings.embeddingApi, apiKey };
+}
+
+async function resolveRerankRuntime(settings: IndexSettings): Promise<RerankRuntime> {
+  if (settings.rerankBackend !== "api") return { mode: "local" };
+  assertRerankApiConfig(settings.rerankApi);
+  const apiKey = await getRetrievalApiKey("rerank");
+  if (!apiKey.trim()) throw new Error("云端重排模型尚未配置 API Key，请到“设置 → 索引”填写并保存");
+  return { mode: "api", config: settings.rerankApi, apiKey };
+}
+
+/**
+ * 嵌入模型（协议 / 地址 / 模型 / 维度）变化后，旧向量不能再与新向量做余弦相似度，
+ * 因此清空全部作品的向量分块，后续检索或重建时按新模型重新生成。
+ * 升级前没有签名记录的旧索引只可能来自内置本地模型，本地模式直接沿用、不清空。
+ */
+async function syncEmbeddingSignature(
+  db: Awaited<ReturnType<typeof getDatabase>>,
+  signature: string,
+): Promise<void> {
+  const current = await db.getFirstAsync<{ value: string }>(
+    "SELECT value FROM app_settings WHERE key = ?",
+    EMBEDDING_SIGNATURE_SETTING_KEY,
+  );
+  if (current?.value === signature) return;
+  const preserveExistingLocalIndex = (current?.value ?? null) === null && signature === localEmbeddingSignature();
+  if (!preserveExistingLocalIndex) await db.runAsync("DELETE FROM vector_chunks");
+  await db.runAsync(
+    "INSERT INTO app_settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    EMBEDDING_SIGNATURE_SETTING_KEY,
+    signature,
+  );
 }
 
 function splitIntoChunks(text: string, size: number, overlap: number): string[] {
@@ -130,6 +201,7 @@ async function replaceSourceChunks(
   projectId: string,
   source: IndexSource,
   settings: IndexSettings,
+  embeddingRuntime: EmbeddingRuntime,
   budget?: {
     signal?: AbortSignal;
     deadline?: number;
@@ -142,16 +214,30 @@ async function replaceSourceChunks(
   if (budget?.remainingChunks !== undefined && texts.length > budget.remainingChunks) {
     return { chunks: 0, skippedForBudget: true };
   }
-  const chunks: Array<{ index: number; text: string; embedding: Uint8Array }> = [];
-  for (let index = 0; index < texts.length; index += 1) {
+  const inputs = texts.map((text) => `${source.title}\n${text}`);
+  const vectors: number[][] = [];
+  if (embeddingRuntime.mode === "api") {
     throwIfIndexAborted(budget?.signal);
-    if (budget?.deadline !== undefined && Date.now() >= budget.deadline) {
-      return { chunks: 0, skippedForBudget: true };
+    vectors.push(...await embedTexts(embeddingRuntime.config, embeddingRuntime.apiKey, inputs, "passage", {
+      signal: budget?.signal,
+    }));
+  } else {
+    for (let index = 0; index < inputs.length; index += 1) {
+      throwIfIndexAborted(budget?.signal);
+      if (budget?.deadline !== undefined && Date.now() >= budget.deadline) {
+        return { chunks: 0, skippedForBudget: true };
+      }
+      vectors.push(await embedPassage(inputs[index]));
     }
-    const text = texts[index];
-    const embedding = await embedPassage(`${source.title}\n${text}`);
-    chunks.push({ index, text, embedding: vectorToBlob(embedding) });
   }
+  if (vectors.length !== texts.length) {
+    throw new Error(`嵌入 API 返回了 ${vectors.length} 条向量，预期 ${texts.length} 条`);
+  }
+  const chunks = texts.map((text, index) => ({
+    index,
+    text,
+    embedding: vectorToBlob(vectors[index]),
+  }));
   await db.withExclusiveTransactionAsync(async (transaction) => {
     await transaction.runAsync(
       "DELETE FROM vector_chunks WHERE project_id = ? AND source_id = ?",
@@ -182,7 +268,9 @@ export async function indexProject(
   throwIfIndexAborted(options.signal);
   const settings = await getIndexSettings();
   if (!settings.enabled) throw new Error("本地索引已关闭");
+  const embeddingRuntime = await resolveEmbeddingRuntime(settings);
   const db = await getDatabase();
+  await syncEmbeddingSignature(db, embeddingRuntime.signature);
   const sources = await listIndexSources(projectId);
   const currentSourceIds = new Set(sources.map((source) => source.id));
   const indexedRows = await db.getAllAsync<IndexedSourceRow>(`
@@ -209,7 +297,7 @@ export async function indexProject(
     }
     const source = changed[index];
     options.onProgress?.({ completed: index, total: changed.length, title: source.title });
-    const result = await replaceSourceChunks(projectId, source, settings, {
+    const result = await replaceSourceChunks(projectId, source, settings, embeddingRuntime, {
       signal: options.signal,
       deadline,
       remainingChunks,
@@ -263,6 +351,7 @@ export async function searchProjectKnowledge(
   if (!normalized) return [];
   const settings = await getIndexSettings();
   if (!settings.enabled) return [];
+  const embeddingRuntime = await resolveEmbeddingRuntime(settings);
   // 限制单次检索前的增量嵌入预算，避免写作或导入后同步重算全部章节导致工具长时间卡死。
   await indexProject(projectId, {
     signal: options?.signal,
@@ -276,7 +365,11 @@ export async function searchProjectKnowledge(
     FROM vector_chunks WHERE project_id = ?
   `, projectId);
   if (!rows.length) return [];
-  const queryVector = await embedQuery(normalized);
+  const queryVector = embeddingRuntime.mode === "api"
+    ? (await embedTexts(embeddingRuntime.config, embeddingRuntime.apiKey, [normalized], "query", {
+      signal: options?.signal,
+    }))[0]
+    : await embedQuery(normalized);
   const candidateLimit = Math.min(rows.length, Math.max(settings.retrievalTopK * 4, 20));
   const candidates = rows
     .map((row) => ({
@@ -292,12 +385,25 @@ export async function searchProjectKnowledge(
   if (!settings.rerankEnabled || candidates.length < 2) {
     return candidates.slice(0, settings.retrievalTopK);
   }
-  const reranked = await rerankDocuments(
-    normalized,
-    candidates.map((candidate) => `${candidate.title}\n${candidate.content}`),
-  );
-  return reranked.slice(0, settings.rerankTopK).map((result) => ({
-    ...candidates[result.index],
-    rerankScore: result.score,
-  }));
+  const documents = candidates.map((candidate) => `${candidate.title}\n${candidate.content}`);
+  const rerankRuntime = await resolveRerankRuntime(settings);
+  const reranked: Array<{ index: number; score: number }> = rerankRuntime.mode === "api"
+    ? await rerankDocumentsRemote(
+      rerankRuntime.config,
+      rerankRuntime.apiKey,
+      normalized,
+      documents,
+      settings.rerankTopK,
+      { signal: options?.signal },
+    )
+    : (await rerankDocumentsLocal(normalized, documents))
+      .sort((left, right) => right.score - left.score)
+      .slice(0, settings.rerankTopK);
+  return reranked
+    .filter((result) => result.index >= 0 && result.index < candidates.length)
+    .slice(0, settings.rerankTopK)
+    .map((result) => ({
+      ...candidates[result.index],
+      rerankScore: result.score,
+    }));
 }
