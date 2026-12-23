@@ -15,6 +15,25 @@ function loadTsModule(relativePath, replacements = {}) {
 }
 
 const toolHelpers = await loadTsModule('../src/agent/tool-helpers.ts');
+const toDataUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
+const toolHelpersSource = fs.readFileSync(new URL('../src/agent/tool-helpers.ts', import.meta.url), 'utf8');
+const toolHelpersUrl = toDataUrl(ts.transpileModule(toolHelpersSource, {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+}).outputText);
+const recordLookupSource = ts.transpileModule(
+  fs.readFileSync(new URL('../src/agent/record-lookup.ts', import.meta.url), 'utf8'),
+  { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } },
+).outputText.replace(/from\s+(["'])([^"']+)\1/g, (_, quote, specifier) => {
+  if (specifier === './tool-helpers') return `from ${quote}${toolHelpersUrl}${quote}`;
+  if (specifier === '@/data/note-repositories') {
+    return `from ${quote}${toDataUrl('export async function getNote(id){return globalThis.__lookupNotes.find((n) => n.id === id) ?? null} export async function listNotes(projectId){return globalThis.__lookupNotes.filter((n) => n.projectId === projectId)} export async function listNoteCategories(projectId){return globalThis.__lookupCategories.filter((c) => c.projectId === projectId)}')}${quote}`;
+  }
+  if (specifier === '@/data/repositories') {
+    return `from ${quote}${toDataUrl('export async function getChapter(id){return globalThis.__lookupChapters.find((c) => c.id === id) ?? null} export async function listChapters(projectId){return globalThis.__lookupChapters.filter((c) => c.projectId === projectId)} export async function listVolumes(projectId){return globalThis.__lookupVolumes.filter((v) => v.projectId === projectId)}')}${quote}`;
+  }
+  return `from ${quote}${specifier}${quote}`;
+});
+const recordLookup = await import(toDataUrl(recordLookupSource));
 const pruningSource = fs.readFileSync(new URL('../src/agent/context-pruning.ts', import.meta.url), 'utf8');
 const pruningCompiled = ts.transpileModule(pruningSource, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
@@ -68,6 +87,51 @@ test('resolveNamedRecord resolves by ID, exact name, case-insensitive name, and 
   assert.equal(toolHelpers.resolveNamedRecord(items, 'alice', (x) => x.name, '角色').id, 'id-2');
   assert.throws(() => toolHelpers.resolveNamedRecord(items, '暗影', (x) => x.name, '角色'), /多个同名角色/);
   assert.throws(() => toolHelpers.resolveNamedRecord(items, '不存在', (x) => x.name, '角色'), /未找到角色/);
+});
+
+test('lookupReferenceCandidates trims and unwraps quoted references for ID or title lookups', () => {
+  assert.deepEqual(toolHelpers.lookupReferenceCandidates('  abc-123  '), ['abc-123']);
+  assert.deepEqual(toolHelpers.lookupReferenceCandidates('`abc-123`'), ['`abc-123`', 'abc-123']);
+  assert.deepEqual(toolHelpers.lookupReferenceCandidates('“第一章 启程”'), ['“第一章 启程”', '第一章 启程']);
+  assert.deepEqual(toolHelpers.lookupReferenceCandidates('  '), []);
+});
+
+test('note, chapter and volume lookups accept ID or title across projects safely', async () => {
+  globalThis.__lookupChapters = [
+    { id: 'ch-1', projectId: 'p1', title: '第一章 启程' },
+    { id: 'ch-2', projectId: 'p2', title: '别书章节' },
+  ];
+  globalThis.__lookupNotes = [
+    { id: 'n-1', projectId: 'p1', title: '剧情大纲' },
+    { id: 'n-2', projectId: 'p2', title: '别书笔记' },
+  ];
+  globalThis.__lookupVolumes = [{ id: 'v-1', projectId: 'p1', title: '第一卷' }];
+  globalThis.__lookupCategories = [{ id: 'cat-1', projectId: 'p1', title: '伏笔' }];
+
+  assert.equal((await recordLookup.resolveChapterReference('p1', 'ch-1')).id, 'ch-1');
+  assert.equal((await recordLookup.resolveChapterReference('p1', '  第一章 启程  ')).id, 'ch-1');
+  assert.equal((await recordLookup.resolveChapterReference('p1', '`ch-1`')).id, 'ch-1');
+  assert.equal((await recordLookup.resolveChapterReference('p1', '“第一章 启程”')).id, 'ch-1');
+  assert.equal((await recordLookup.resolveNoteReference('p1', 'n-1')).id, 'n-1');
+  assert.equal((await recordLookup.resolveNoteReference('p1', ' 剧情大纲 ')).id, 'n-1');
+  assert.equal((await recordLookup.resolveNoteReference('p1', '"剧情大纲"')).id, 'n-1');
+  assert.equal((await recordLookup.resolveVolumeReference('p1', '第一卷')).id, 'v-1');
+  assert.equal((await recordLookup.resolveNoteCategoryReference('p1', '伏笔')).id, 'cat-1');
+  await assert.rejects(() => recordLookup.resolveChapterReference('p1', '别书章节'), /未找到章节/);
+  await assert.rejects(() => recordLookup.resolveChapterReference('p2', 'ch-1'), /未找到章节/);
+  await assert.rejects(() => recordLookup.resolveNoteReference('p1', '不存在'), /未找到笔记/);
+});
+
+test('skill lookup tolerates whitespace and case differences', () => {
+  const skills = [
+    { id: 'builtin-skill--prose-format', name: 'Novel Prose Format', description: '格式', enabled: true },
+    { id: 'builtin-skill--outline', name: '  大纲  设计  ', description: '大纲', enabled: true },
+  ];
+  assert.equal(agentPolicy.findSkillByReference(skills, 'builtin-skill--prose-format').id, 'builtin-skill--prose-format');
+  assert.equal(agentPolicy.findSkillByReference(skills, ' novel prose format ').id, 'builtin-skill--prose-format');
+  assert.equal(agentPolicy.findSkillByReference(skills, 'BUILTIN-SKILL--PROSE-FORMAT').id, 'builtin-skill--prose-format');
+  assert.equal(agentPolicy.findSkillByReference(skills, '大纲 设计').id, 'builtin-skill--outline');
+  assert.equal(agentPolicy.findSkillByReference(skills, 'not-found'), null);
 });
 
 test('pruneToolOutputs prunes incrementally from oldest large read-only results and keeps recent working set', () => {

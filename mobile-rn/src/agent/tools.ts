@@ -9,7 +9,6 @@ import {
   deleteVolume,
   deleteWorldInfoEntry,
   getCharacter,
-  getChapter,
   getOrCreateWorldInfo,
   getWorldInfoEntry,
   listChapters,
@@ -37,7 +36,6 @@ import type { Volume } from "@/types";
 import {
   createNote,
   deleteNote,
-  getNote,
   listNotes,
   moveNote,
   noteScope,
@@ -60,6 +58,11 @@ import {
   buildWorldEntryListItems,
   resolveNamedRecord,
 } from "./tool-helpers";
+import {
+  resolveChapterReference,
+  resolveNoteReference,
+  resolveVolumeReference,
+} from "./record-lookup";
 
 const MAX_TOOL_TEXT_CHARACTERS = 20_000;
 
@@ -176,7 +179,7 @@ export const agentTools: AgentToolDefinition[] = [
     description: "按需读取一个已启用技能的完整专业指令。仅在执行与该技能核心职责直接匹配的实质性创作、结构设计或系统审校任务，且本会话近期尚未激活该技能时调用；闲聊、查资料、简单问答或小幅修改无需调用，单轮最多激活 1-2 个最相关技能",
     parameters: {
       type: "object",
-      properties: { skill_name: { type: "string", description: "可用技能列表中的完整名称" } },
+      properties: { skill_name: { type: "string", description: "可用技能列表中的完整名称或技能 ID" } },
       required: ["skill_name"],
       additionalProperties: false,
     },
@@ -329,10 +332,10 @@ export const agentTools: AgentToolDefinition[] = [
   },
   {
     name: "read_note",
-    description: "读取指定笔记的完整内容",
+    description: "读取指定笔记的完整内容，支持传笔记 ID 或笔记标题",
     parameters: {
       type: "object",
-      properties: { note_id: { type: "string", description: "笔记 ID" } },
+      properties: { note_id: { type: "string", description: "笔记 ID 或笔记标题" } },
       required: ["note_id"],
       additionalProperties: false,
     },
@@ -345,8 +348,8 @@ export const agentTools: AgentToolDefinition[] = [
       properties: {
         title: { type: "string", description: "笔记标题" },
         content: { type: "string", description: "笔记内容" },
-        volume_id: { type: "string", description: "归属卷 ID；只写卷则为卷级笔记" },
-        chapter_id: { type: "string", description: "归属章节 ID；写了则为章级笔记，卷自动跟随该章" },
+        volume_id: { type: "string", description: "归属卷 ID 或卷名；只写卷则为卷级笔记" },
+        chapter_id: { type: "string", description: "归属章节 ID 或章节标题；写了则为章级笔记，卷自动跟随该章" },
         category_id: { type: "string", description: "可选的笔记分类 ID，来自 list_note_categories" },
       },
       required: ["title", "content"],
@@ -359,7 +362,7 @@ export const agentTools: AgentToolDefinition[] = [
     parameters: {
       type: "object",
       properties: {
-        note_id: { type: "string", description: "笔记 ID" },
+        note_id: { type: "string", description: "笔记 ID 或笔记标题" },
         title: { type: "string", description: "新标题" },
         content: { type: "string", description: "新内容" },
       },
@@ -373,9 +376,9 @@ export const agentTools: AgentToolDefinition[] = [
     parameters: {
       type: "object",
       properties: {
-        note_id: { type: "string", description: "笔记 ID" },
-        volume_id: { type: "string", description: "目标卷 ID" },
-        chapter_id: { type: "string", description: "目标章节 ID" },
+        note_id: { type: "string", description: "笔记 ID 或笔记标题" },
+        volume_id: { type: "string", description: "目标卷 ID 或卷名" },
+        chapter_id: { type: "string", description: "目标章节 ID 或章节标题" },
       },
       required: ["note_id"],
       additionalProperties: false,
@@ -386,7 +389,7 @@ export const agentTools: AgentToolDefinition[] = [
     description: "删除笔记，只在用户明确要求时调用",
     parameters: {
       type: "object",
-      properties: { note_id: { type: "string", description: "笔记 ID" } },
+      properties: { note_id: { type: "string", description: "笔记 ID 或笔记标题" } },
       required: ["note_id"],
       additionalProperties: false,
     },
@@ -436,7 +439,7 @@ export const agentTools: AgentToolDefinition[] = [
       properties: {
         title: { type: "string" },
         content: { type: "string" },
-        volume_id: { type: "string", description: "可选的卷 ID" },
+        volume_id: { type: "string", description: "可选的卷 ID 或卷名" },
       },
       required: ["title", "content"],
       additionalProperties: false,
@@ -444,11 +447,11 @@ export const agentTools: AgentToolDefinition[] = [
   },
   {
     name: "edit_chapter",
-    description: "修改已有章节的标题或正文。改动局部内容时用 old_content + new_content 做局部替换，不要把整章重新输出一遍；old_content 取自 read_chapter 返回的原文，长度要足以唯一定位。只有整章重写时才用 content 传完整正文",
+    description: "修改已有章节的标题或正文，支持传章节 ID 或章节标题。改动局部内容时用 old_content + new_content 做局部替换，不要把整章重新输出一遍；old_content 取自 read_chapter 返回的原文，长度要足以唯一定位。只有整章重写时才用 content 传完整正文",
     parameters: {
       type: "object",
       properties: {
-        chapter_id: { type: "string", description: "章节 ID" },
+        chapter_id: { type: "string", description: "章节 ID 或章节标题" },
         title: { type: "string", description: "新标题；不改标题时省略" },
         old_content: { type: "string", description: "要被替换的原文片段，须与章节现有内容一致" },
         new_content: { type: "string", description: "替换后的文本；传空字符串表示删除该片段" },
@@ -480,7 +483,7 @@ export const agentTools: AgentToolDefinition[] = [
     parameters: {
       type: "object",
       properties: {
-        volume_id: { type: "string", description: "卷 ID" },
+        volume_id: { type: "string", description: "卷 ID 或卷名" },
         title: { type: "string", description: "新的卷名" },
       },
       required: ["volume_id", "title"],
@@ -492,7 +495,7 @@ export const agentTools: AgentToolDefinition[] = [
     description: "删除整卷及其中的全部章节，只在用户明确要求时调用；卷内笔记会上浮到整书级，不会被删除",
     parameters: {
       type: "object",
-      properties: { volume_id: { type: "string", description: "卷 ID" } },
+      properties: { volume_id: { type: "string", description: "卷 ID 或卷名" } },
       required: ["volume_id"],
       additionalProperties: false,
     },
@@ -502,7 +505,7 @@ export const agentTools: AgentToolDefinition[] = [
     description: "删除章节，只在用户明确要求时调用；该章的笔记会上浮到所属卷，不会被删除",
     parameters: {
       type: "object",
-      properties: { chapter_id: { type: "string", description: "章节 ID" } },
+      properties: { chapter_id: { type: "string", description: "章节 ID 或章节标题" } },
       required: ["chapter_id"],
       additionalProperties: false,
     },
@@ -513,8 +516,8 @@ export const agentTools: AgentToolDefinition[] = [
     parameters: {
       type: "object",
       properties: {
-        chapter_id: { type: "string", description: "章节 ID" },
-        volume_id: { type: "string", description: "目标卷 ID" },
+        chapter_id: { type: "string", description: "章节 ID 或章节标题" },
+        volume_id: { type: "string", description: "目标卷 ID 或卷名" },
       },
       required: ["chapter_id", "volume_id"],
       additionalProperties: false,
@@ -535,11 +538,9 @@ function optionalString(args: Record<string, unknown>, key: string): string | nu
   return typeof value === "string" && value.trim() ? value : null;
 }
 
-/** 卷必须属于当前作品：卷 ID 由模型给出，跨作品访问要直接拒绝。 */
+/** 卷必须属于当前作品：卷 ID 由模型给出，跨作品访问要直接拒绝；也接受卷名。 */
 async function requireVolume(projectId: string, volumeId: string): Promise<Volume> {
-  const volume = (await listVolumes(projectId)).find((item) => item.id === volumeId);
-  if (!volume) throw new Error("未找到卷");
-  return volume;
+  return resolveVolumeReference(projectId, volumeId);
 }
 
 export async function executeAgentTool(
@@ -558,10 +559,7 @@ export async function executeAgentTool(
   if (name === "read_chapter") {
     const reference = optionalString(args, "chapter_id") ?? optionalString(args, "title");
     if (!reference) throw new Error("缺少参数 chapter_id");
-    let chapter = await getChapter(reference.trim());
-    if (!chapter || chapter.projectId !== projectId) {
-      chapter = resolveNamedRecord(await listChapters(projectId), reference, (item) => item.title, "章节");
-    }
+    const chapter = await resolveChapterReference(projectId, reference);
     const content = boundedToolText(chapter.content);
     return { chapter: { ...chapter, content: content.text }, content_truncated: content.truncated };
   }
@@ -768,8 +766,7 @@ export async function executeAgentTool(
     };
   }
   if (name === "read_note") {
-    const note = await getNote(requiredString(args, "note_id"));
-    if (!note || note.projectId !== projectId) throw new Error("未找到笔记");
+    const note = await resolveNoteReference(projectId, requiredString(args, "note_id"));
     const content = boundedToolText(note.content);
     return {
       note: { ...note, content: content.text, scope: noteScope(note) },
@@ -777,19 +774,22 @@ export async function executeAgentTool(
     };
   }
   if (name === "write_note") {
+    const chapterRef = optionalString(args, "chapter_id");
+    const volumeRef = optionalString(args, "volume_id");
+    const chapter = chapterRef ? await resolveChapterReference(projectId, chapterRef) : null;
+    const volume = !chapter && volumeRef ? await resolveVolumeReference(projectId, volumeRef) : null;
     const note = await createNote({
       projectId,
       title: requiredString(args, "title"),
       content: requiredString(args, "content"),
-      volumeId: optionalString(args, "volume_id"),
-      chapterId: optionalString(args, "chapter_id"),
+      volumeId: volume?.id ?? null,
+      chapterId: chapter?.id ?? null,
       categoryId: optionalString(args, "category_id"),
     });
     return { success: true, note_id: note.id, title: note.title, scope: noteScope(note) };
   }
   if (name === "edit_note") {
-    const existing = await getNote(requiredString(args, "note_id"));
-    if (!existing || existing.projectId !== projectId) throw new Error("未找到笔记");
+    const existing = await resolveNoteReference(projectId, requiredString(args, "note_id"));
     const title = optionalString(args, "title");
     const content = optionalString(args, "content");
     if (title === null && content === null) throw new Error("至少提供 title 或 content");
@@ -801,17 +801,19 @@ export async function executeAgentTool(
     return { success: true, note_id: note.id, title: note.title, scope: noteScope(note) };
   }
   if (name === "move_note") {
-    const existing = await getNote(requiredString(args, "note_id"));
-    if (!existing || existing.projectId !== projectId) throw new Error("未找到笔记");
+    const existing = await resolveNoteReference(projectId, requiredString(args, "note_id"));
+    const chapterRef = optionalString(args, "chapter_id");
+    const volumeRef = optionalString(args, "volume_id");
+    const chapter = chapterRef ? await resolveChapterReference(projectId, chapterRef) : null;
+    const volume = !chapter && volumeRef ? await resolveVolumeReference(projectId, volumeRef) : null;
     const note = await moveNote(existing.id, {
-      volumeId: optionalString(args, "volume_id"),
-      chapterId: optionalString(args, "chapter_id"),
+      volumeId: volume?.id ?? null,
+      chapterId: chapter?.id ?? null,
     });
     return { success: true, note_id: note.id, title: note.title, scope: noteScope(note) };
   }
   if (name === "delete_note") {
-    const existing = await getNote(requiredString(args, "note_id"));
-    if (!existing || existing.projectId !== projectId) throw new Error("未找到笔记");
+    const existing = await resolveNoteReference(projectId, requiredString(args, "note_id"));
     await deleteNote(existing.id);
     return { success: true, note_id: existing.id, title: existing.title };
   }
@@ -859,12 +861,10 @@ export async function executeAgentTool(
     return { success: true, entry_id: entry.id, title: entry.name };
   }
   if (name === "write_chapter") {
-    const volumes = await listVolumes(projectId);
-    const requestedVolumeId = typeof args.volume_id === "string" ? args.volume_id : null;
-    const volume = requestedVolumeId
-      ? volumes.find((item) => item.id === requestedVolumeId)
-      : volumes[0];
-    if (requestedVolumeId && !volume) throw new Error("未找到指定卷");
+    const requestedVolume = optionalString(args, "volume_id");
+    const volume = requestedVolume
+      ? await requireVolume(projectId, requestedVolume)
+      : (await listVolumes(projectId))[0];
     if (!volume) throw new Error("项目没有可用卷");
     const content = requiredString(args, "content");
     if (!content.trim()) throw new Error("章节正文不能为空");
@@ -890,8 +890,7 @@ export async function executeAgentTool(
     };
   }
   if (name === "edit_chapter") {
-    const chapter = await getChapter(requiredString(args, "chapter_id"));
-    if (!chapter || chapter.projectId !== projectId) throw new Error("未找到章节");
+    const chapter = await resolveChapterReference(projectId, requiredString(args, "chapter_id"));
     const hasContent = typeof args.content === "string";
     const hasOldContent = typeof args.old_content === "string";
     const hasNewContent = typeof args.new_content === "string";
@@ -980,14 +979,12 @@ export async function executeAgentTool(
     return { success: true, volume_id: volume.id, title: volume.title, deleted_chapters: deletedChapters };
   }
   if (name === "delete_chapter") {
-    const chapter = await getChapter(requiredString(args, "chapter_id"));
-    if (!chapter || chapter.projectId !== projectId) throw new Error("未找到章节");
+    const chapter = await resolveChapterReference(projectId, requiredString(args, "chapter_id"));
     await deleteChapter(chapter.id);
     return { success: true, chapter_id: chapter.id, title: chapter.title };
   }
   if (name === "move_chapter_to_volume") {
-    const chapter = await getChapter(requiredString(args, "chapter_id"));
-    if (!chapter || chapter.projectId !== projectId) throw new Error("未找到章节");
+    const chapter = await resolveChapterReference(projectId, requiredString(args, "chapter_id"));
     const volume = await requireVolume(projectId, requiredString(args, "volume_id"));
     const moved = await moveChapterToVolume(chapter.id, volume.id);
     return {

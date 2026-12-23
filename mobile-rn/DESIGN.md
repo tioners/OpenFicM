@@ -93,6 +93,10 @@ Gemini function declaration 使用大写 Schema 类型，并移除不受支持�
 
 ## 变更记录
 
+### 2026-12-23 - 章节、笔记与技能引用的统一解析
+
+助手偶尔报「未找到章节」「未找到笔记」或「技能不在可用列表中」：原因是 `edit_chapter`、`delete_chapter`、`move_chapter_to_volume` 与所有笔记工具原先只按原始 ID 查库，`requiredString` 也不去空白，而模型常把标题当作 ID、或在 ID/技能名前后带上引号、换行与大小写差异。新增 `src/agent/record-lookup.ts` 统一先按 ID、再按标题/名称解析章节、笔记、卷与笔记分类（`lookupReferenceCandidates` 依次尝试 trim 与剥掉成对引号/反引号的候选），`write_note`/`move_note` 的归属目标也接受标题；`agent-policy.ts` 的 `findSkillByReference` 忽略技能名大小写与空白差异，Native 与 CLI 内核的 `activate_skill` 在未命中时区分「技能未启用」「不在当前智能体范围」并在错误里列出可用技能。
+
 ### 2026-11-28 - iOS 风格界面重构与四个反馈的修复
 
 - 助手消息列表改为 `inverted` 倒序：偏移 0 即最新消息，进入/切换对话、新消息到达天然停在底部，不再依赖"等内容布局完再 scrollToEnd"（长对话里会被估算高度骗到一半）。
