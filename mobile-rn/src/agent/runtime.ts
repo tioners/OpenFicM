@@ -160,6 +160,7 @@ type LoopInput = {
   userRequest: string;
   depth: number;
   budget: RequestBudget;
+  onTextDelta?: (delta: string) => void;
   signal?: AbortSignal;
 };
 
@@ -578,6 +579,8 @@ async function selectionForAgent(agent: AgentDefinition, fallback: ModelSelectio
   if (!model) return fallback;
   const provider = providers.find((item) => item.id === model.providerId);
   if (!provider) return fallback;
+  if (fallback.provider.type === "chatgpt_subscription" && provider.id !== fallback.provider.id) return fallback;
+  if (provider.type === "chatgpt_subscription") return { model, provider, apiKey: "" };
   const apiKey = await getProviderApiKey(provider);
   if (!apiKey) return fallback;
   return { model, provider, apiKey };
@@ -754,11 +757,12 @@ async function runAgentLoop(input: LoopInput): Promise<LoopResult> {
     const outgoing = input.catalog.pruneToolOutputs
       ? pruneToolOutputs(messages, { minimumCharacters: pruneThreshold })
       : messages;
+    input.onTextDelta?.("");
     const turn = await callModel(
       input.selection,
       messageTokenBudget === null ? outgoing : fitToolOutputs(outgoing, messageTokenBudget),
       tools,
-      { signal: input.signal },
+      { signal: input.signal, onTextDelta: input.onTextDelta },
     );
     messages.push({
       role: "assistant",
@@ -1053,6 +1057,7 @@ export async function runAgent(input: {
   approveTool?: ToolApproval;
   askUser?: AskUser;
   onTrace?: TraceListener;
+  onTextDelta?: (delta: string) => void;
   /** 外部取消信号：停止按钮或切换作品时中止本次运行。 */
   signal?: AbortSignal;
 }): Promise<AgentRunResult> {
@@ -1160,6 +1165,7 @@ export async function runAgent(input: {
       requiredSkill,
       userRequest,
       depth: 0,
+      onTextDelta: input.onTextDelta,
       budget: { remaining: iterationBudget.maxTotalModelRequests },
       signal: input.signal,
     });

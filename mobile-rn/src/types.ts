@@ -1,4 +1,4 @@
-export type ProviderType = "openai-compatible" | "google-genai" | "anthropic";
+export type ProviderType = "openai-compatible" | "google-genai" | "anthropic" | "chatgpt_subscription";
 
 /** OpenAI 风格供应商的接口：chat/completions 是沿用接口，responses 是新的 Responses API。 */
 export type OpenAiApiMode = "chat-completions" | "responses";

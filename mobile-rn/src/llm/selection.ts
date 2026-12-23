@@ -18,6 +18,7 @@ export async function resolveModelSelection(modelId?: string | null): Promise<Mo
   if (!model) throw new Error("所选模型不存在，请重新选择");
   const provider = providers.find((item) => item.id === model.providerId);
   if (!provider) throw new Error("模型供应商不存在，请重新配置");
+  if (provider.type === "chatgpt_subscription") return { model, provider, apiKey: "" };
   const apiKey = await getProviderApiKey(provider);
   if (!apiKey) throw new Error(`${provider.name} 没有可用的 API Key，请重新保存`);
   return { model, provider, apiKey };

@@ -892,14 +892,16 @@ export async function executeAgentTool(
   if (name === "edit_chapter") {
     const chapter = await getChapter(requiredString(args, "chapter_id"));
     if (!chapter || chapter.projectId !== projectId) throw new Error("未找到章节");
-    const hasContent = typeof args.content === "string";
-    const hasOldContent = typeof args.old_content === "string";
-    const hasNewContent = typeof args.new_content === "string";
+    const hasTitle = typeof args.title === "string" && args.title.trim().length > 0;
+    const hasContent = typeof args.content === "string" && args.content.trim().length > 0;
+    const hasOldContent = typeof args.old_content === "string" && args.old_content.trim().length > 0;
+    // 模型可能用空串填充可选字段。仅在有原文时，空替换值才表示删除片段。
+    const hasNewContent = typeof args.new_content === "string" && (hasOldContent || args.new_content.trim().length > 0);
     if (hasContent && (hasOldContent || hasNewContent)) {
       throw new Error("content 与 old_content/new_content 只能二选一：局部修改用后者，整章重写用前者");
     }
     if (hasOldContent !== hasNewContent) throw new Error("局部替换需要同时提供 old_content 和 new_content");
-    if (!hasContent && !hasOldContent && typeof args.title !== "string") {
+    if (!hasContent && !hasOldContent && !hasTitle) {
       throw new Error("至少提供 title、old_content/new_content 或 content 之一");
     }
     let content = chapter.content;
@@ -907,7 +909,6 @@ export async function executeAgentTool(
     if (hasContent) {
       content = args.content as string;
     } else if (hasOldContent) {
-      if (!(args.old_content as string).trim()) throw new Error("old_content 不能为空");
       const replaced = replaceText(
         chapter.content,
         args.old_content as string,
@@ -923,7 +924,7 @@ export async function executeAgentTool(
     if ((hasContent || hasOldContent) && !content.trim()) {
       throw new Error("章节正文不能为空；如需删除整章请先与用户确认");
     }
-    const title = typeof args.title === "string" ? args.title : chapter.title;
+    const title = hasTitle ? args.title as string : chapter.title;
     const contentChanged = content !== chapter.content;
     const style = await getActiveStyleProfile(projectId);
     // 覆盖正文前先把旧内容存一份快照，模型误清空或写坏时能在草稿里找回上一版。

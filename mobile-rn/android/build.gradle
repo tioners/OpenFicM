@@ -22,3 +22,14 @@ allprojects {
 
 apply plugin: "expo-root-project"
 apply plugin: "com.facebook.react.rootproject"
+
+// Native Expo libraries without an explicit NDK use the project toolchain.
+subprojects { subproject ->
+  subproject.pluginManager.withPlugin("com.android.library") {
+    subproject.extensions.getByName("androidComponents").finalizeDsl { android ->
+      if (subproject.name == "expo-sqlite") {
+        android.ndkVersion = rootProject.ext.ndkVersion
+      }
+    }
+  }
+}

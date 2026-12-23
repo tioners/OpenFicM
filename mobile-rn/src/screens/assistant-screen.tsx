@@ -106,6 +106,7 @@ async function resolveSelection(
   if (!model) return null;
   const provider = providers.find((item) => item.id === model.providerId);
   if (!provider) return null;
+  if (provider.type === "chatgpt_subscription") return { provider, model, apiKey: "" };
   const apiKey = await getProviderApiKey(provider);
   if (!apiKey) throw new Error(`${provider.name} 没有可用的 API Key，请到设置页重新保存`);
   return { provider, model, apiKey };
@@ -224,6 +225,7 @@ export function AssistantScreen() {
   const [modelPickerVisible, setModelPickerVisible] = useState(false);
   const [stylePickerVisible, setStylePickerVisible] = useState(false);
   const [updatingStyle, setUpdatingStyle] = useState(false);
+  const [liveText, setLiveText] = useState("");
   const [liveTrace, setLiveTrace] = useState<AgentRunTrace | null>(null);
   const [pendingQuestion, setPendingQuestion] = useState<AgentClarificationRequest | null>(null);
   const [retryRequest, setRetryRequest] = useState<RetryRequest | null>(null);
@@ -640,6 +642,7 @@ export function AssistantScreen() {
     setError(null);
     setInput("");
     setLiveTrace(null);
+    setLiveText("");
     let userMessage = retry?.userMessage ?? null;
     let nextHistory = retry?.history ?? [];
     let userMessageSaved = Boolean(userMessage);
@@ -745,6 +748,11 @@ export function AssistantScreen() {
         approveTool: requestToolApproval,
         askUser,
         signal: controller.signal,
+        onTextDelta: (delta) => {
+          if (!isCurrentRequest()) return;
+          setLiveText((current) => delta ? current + delta : "");
+          if (atBottomRef.current) scrollToBottom(false);
+        },
         onTrace: (trace) => {
           latestTrace = trace;
           setLiveTrace(trace);
@@ -770,6 +778,7 @@ export function AssistantScreen() {
       });
       setRetryRequest(null);
       setLiveTrace(null);
+      setLiveText("");
       refreshData();
       if (atBottomRef.current) scrollToBottom(false);
     } catch (sendError) {
@@ -811,6 +820,7 @@ export function AssistantScreen() {
       }
       if (isCurrentRequest()) {
         setLiveTrace(null);
+        setLiveText("");
         setInput(content);
       }
     } finally {
@@ -888,6 +898,7 @@ export function AssistantScreen() {
             ListHeaderComponent={liveTrace ? (
               <View style={styles.liveTrace}>
                 <AgentTraceView trace={liveTrace} defaultExpanded />
+                {liveText ? <Text selectable style={styles.liveText}>{liveText}</Text> : null}
               </View>
             ) : null}
             // FlatList 将反转样式注入空态根元素；EmptyState 不接收 style，必须由原生 View 承接。
@@ -1207,6 +1218,7 @@ const styles = themedStyles((colors) => StyleSheet.create({
   chipTextActive: { color: colors.primary },
   messages: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.md },
   liveTrace: { marginTop: spacing.md },
+  liveText: { color: colors.text, marginTop: spacing.sm },
   emptyMessages: { flexGrow: 1 },
   emptyContent: { flex: 1 },
   jumpToBottom: {
