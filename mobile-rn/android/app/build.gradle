@@ -104,10 +104,9 @@ android {
     namespace 'com.openfic.mobile.beta'
    defaultConfig {
        applicationId 'com.openfic.mobile'
-        versionCode 35
+        versionCode 36
         if (providers.gradleProperty("openficmParallelInstall").orNull == "true") {
             applicationIdSuffix ".codexauth"
-            versionCode 36
             versionNameSuffix "-codexauth.2"
             resValue "string", "fork_app_name", "OpenFicM Codex"
             manifestPlaceholders.appDisplayName = "@string/fork_app_name"
@@ -116,7 +115,7 @@ android {
         }
         minSdkVersion 28
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionName "0.18.3"
+        versionName "0.19.0"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }

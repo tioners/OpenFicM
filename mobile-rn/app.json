@@ -2,7 +2,7 @@
   "expo": {
     "name": "OpenFicM",
     "slug": "openficm",
-    "version": "0.18.3",
+    "version": "0.19.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -11,7 +11,7 @@
     },
     "android": {
       "package": "com.openfic.mobile",
-      "versionCode": 35,
+      "versionCode": 36,
       "softwareKeyboardLayoutMode": "resize",
       "blockedPermissions": [
         "android.permission.REQUEST_INSTALL_PACKAGES",

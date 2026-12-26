@@ -93,6 +93,10 @@ Gemini function declaration 使用大写 Schema 类型，并移除不受支持�
 
 ## 变更记录
 
+### 2026-12-26 - ChatGPT 订阅供应商（Native 内核，#14）
+
+新增 Android 原生 `ChatGptSubscriptionModule` 与 `chatgpt_subscription` 供应商类型：通过系统浏览器完成 OAuth + PKCE 授权、`127.0.0.1` 随机端口回调 `state` 校验、JWKS RS256 `id_token` 验签与 `chatgpt.tokens.use.direct` scope 校验；凭据以 Android Keystore（`AES/GCM/NoPadding`）加密保存在 `noBackupFilesDir`，不进入 JS、SQLite 或备份。请求固定发往官方 `https://api.openai.com/v1/responses`（强制 `store: false`、`stream: true`，工具走 `additional_tools`）并向助手页推送流式文本增量；`assertKernelCompatibility` 当前限定订阅供应商仅支持 Native 内核。
+
 ### 2026-12-25 - Android 助手页键盘避让（#13）
 
 助手页在键盘弹出和布局变化时测量聊天区域底边，仅为键盘与聊天区域重叠的部分留出空间。收起键盘时清空占位，让输入栏回到底部导航上方。

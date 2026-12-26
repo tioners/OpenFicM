@@ -50,7 +50,7 @@ Download only from this repository's Releases. If Android reports a signature co
 ## Quick start
 
 1. **Initialize runtime assets** — on first launch, tap the one-tap setup button to download and verify the base Agent/Skill catalog and local Chinese embedding/reranking models (~225 MB from GitHub and Hugging Face, verified by size and SHA-256), or skip the local models and configure cloud embedding/reranking APIs in Settings → Index.
-2. **Configure a provider and model** — open Settings → Models & Providers, enter your Base URL and API Key (**OpenAI-compatible Chat Completions / Responses**, **Google Gemini**, or **Anthropic**), optionally add custom HTTP headers per provider (e.g. `x-opencode-session` for OpenCode Go), fetch the model list, and pick a default model.
+2. **Configure a provider and model** — open Settings → Models & Providers, enter your Base URL and API Key (**OpenAI-compatible Chat Completions / Responses**, **Google Gemini**, or **Anthropic**, with optional per-provider custom HTTP headers such as `x-opencode-session` for OpenCode Go), or sign in directly under **ChatGPT Subscription** (Native kernel), then fetch the model list and pick a default model.
 3. **Optional kernel switch** — use the default **Native** kernel immediately, or assign **Codex** / **AGY** to specific models and fetch their incremental runtime packs on demand.
 4. **Create or import a book** — start a new project on the shelf or import an existing TXT / Markdown / EPUB novel with automatic chapter splitting.
 
@@ -92,7 +92,7 @@ Download only from this repository's Releases. If Android reports a signature co
 
 ## Security & privacy boundaries
 
-- API keys and custom provider HTTP headers are stored in Android SecureStore, never in plaintext SQLite or backups.
+- API keys and custom provider HTTP headers are stored in Android SecureStore, and ChatGPT subscription credentials are encrypted with Android Keystore (AES-GCM) in `noBackupFilesDir` — never stored in plaintext SQLite or included in backups.
 - The APK bundles no GGUF models, Agent/Skill packs, or CLI runtimes; external assets are downloaded on demand and verified by size and SHA-256.
 - Remote `oh-story` and `Lorn` resources read allowlisted Markdown files pinned to immutable commits; remote scripts, hooks, and Git configs are never executed.
 - HTTP Base URLs are permitted for self-hosted/LAN providers; prefer HTTPS over public networks.
@@ -127,7 +127,7 @@ For local testing use `npm run android:apk:debug` (debug-signed standalone APK, 
 - [zenstory-ai/oh-story-claudecode](https://github.com/zenstory-ai/oh-story-claudecode) — writing Skills and sub-agent templates (MIT)
 - [lornshrimp/Lorn.NovelWriteSkills](https://github.com/lornshrimp/Lorn.NovelWriteSkills) — reference-style distillation methodology and allowlisted materials (see third-party notices)
 - [BAAI/bge-small-zh-v1.5](https://huggingface.co/BAAI/bge-small-zh-v1.5) & [BAAI/bge-reranker-base](https://huggingface.co/BAAI/bge-reranker-base) — on-device semantic retrieval and reranking models
-- Community contributors: special thanks to [@mcxianyujun](https://github.com/mcxianyujun) for contributing custom cloud embedding/reranking API support ([#10](https://github.com/tioners/OpenFicM/pull/10)) and per-provider custom HTTP headers ([#11](https://github.com/tioners/OpenFicM/pull/11))
+- Community contributors: special thanks to [@shenjiayee](https://github.com/shenjiayee) for contributing ChatGPT subscription provider support ([#14](https://github.com/tioners/OpenFicM/pull/14)), tolerant chapter/note/skill reference lookup ([#16](https://github.com/tioners/OpenFicM/pull/16)), and Android assistant keyboard handling fixes ([#17](https://github.com/tioners/OpenFicM/pull/17)); and to [@mcxianyujun](https://github.com/mcxianyujun) for custom cloud embedding/reranking API support ([#10](https://github.com/tioners/OpenFicM/pull/10)), per-provider custom HTTP headers ([#11](https://github.com/tioners/OpenFicM/pull/11)), and issue reporting ([#13](https://github.com/tioners/OpenFicM/issues/13))
 
 ## License
 

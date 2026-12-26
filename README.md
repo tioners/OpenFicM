@@ -50,7 +50,7 @@ OpenFicM 把完整的作品数据模型和 Agent 工具链都搬到了手机本�
 ## 快速上手
 
 1. **初始化运行资源**：首次启动点击“一键拉取并预热”，从 GitHub 与 Hugging Face 拉取并校验基础 Agent/Skill 目录和本地中文嵌入/重排模型（约 225 MB，校验大小与 SHA-256）；也可以跳过本地模型，在“设置 → 索引”接入云端嵌入/重排 API。
-2. **配置模型与供应商**：进入“设置 → 模型与供应商”，填写 Base URL 与 API Key，支持 **OpenAI-compatible（Chat Completions / Responses）**、**Google Gemini**、**Anthropic** 三类协议；可为供应商自定义 HTTP 请求头（例如 OpenCode Go 的 `x-opencode-session`）；点击获取模型列表即可一键添加，并设为默认模型。
+2. **配置模型与供应商**：进入“设置 → 模型与供应商”，填写 Base URL 与 API Key（支持 **OpenAI-compatible Chat Completions / Responses**、**Google Gemini**、**Anthropic**，并可自定义 HTTP 请求头如 OpenCode Go 的 `x-opencode-session`），或直接使用 **ChatGPT 订阅**登录（原版内核）；点击获取模型列表即可一键添加并设为默认模型。
 3. **可选切换助手内核**：默认使用**原版内核**即可直接开写；如需为某个模型启用 **Codex** 或 **AGY** 内核，可在对应模型项里切换并按需下载对应运行包。
 4. **新建或导入作品**：在书架新建作品，或直接导入已有 TXT / Markdown / EPUB 小说自动分章，进入助手页开始协作创作。
 
@@ -139,7 +139,7 @@ OpenFicM 把完整的作品数据模型和 Agent 工具链都搬到了手机本�
 
 ## 安全与隐私边界
 
-- **凭据隔离**：所有模型与搜索 API Key、供应商自定义请求头均存储在 Android SecureStore，不以明文写入 SQLite。
+- **凭据隔离**：所有模型与搜索 API Key、供应商自定义请求头均存储在 Android SecureStore，ChatGPT 订阅令牌通过 Android Keystore（AES-GCM）加密保存在 `noBackupFilesDir`，均不以明文写入 SQLite 或进入备份包。
 - **运行资源可校验**：APK 不内置 GGUF 模型、Agent/Skill 目录或 CLI 运行包；按需从固定来源下载并校验文件大小与 SHA-256。
 - **远程内容白名单**：`oh-story` 与 `Lorn` 资料只按白名单读取 Markdown 并绑定不可变提交 SHA，绝不执行远程脚本、Hook 或 Git 配置。
 - **网络传输**：为兼容本地或局域网自建模型服务，允许 HTTP Base URL；跨公网访问强烈建议使用 HTTPS。
@@ -192,7 +192,7 @@ GGUF、APK、签名密钥与 `local.properties` 均不入库；全部固定资�
 - [zenstory-ai/oh-story-claudecode](https://github.com/zenstory-ai/oh-story-claudecode) — 写作 Skill 与子智能体内容来源（MIT）
 - [lornshrimp/Lorn.NovelWriteSkills](https://github.com/lornshrimp/Lorn.NovelWriteSkills) — 参考文风蒸馏方法与白名单资料来源（详见第三方声明）
 - [BAAI/bge-small-zh-v1.5](https://huggingface.co/BAAI/bge-small-zh-v1.5) 与 [BAAI/bge-reranker-base](https://huggingface.co/BAAI/bge-reranker-base) — 端侧中文语义检索与重排模型
-- 社区贡献者：感谢 [@mcxianyujun](https://github.com/mcxianyujun) 贡献自定义云端嵌入/重排序 API（[#10](https://github.com/tioners/OpenFicM/pull/10)）与供应商自定义 HTTP 请求头支持（[#11](https://github.com/tioners/OpenFicM/pull/11)）
+- 社区贡献者：感谢 [@shenjiayee](https://github.com/shenjiayee) 贡献 ChatGPT 订阅供应商支持（[#14](https://github.com/tioners/OpenFicM/pull/14)）、助手章节/笔记/技能引用宽松解析（[#16](https://github.com/tioners/OpenFicM/pull/16)）与 Android 助手页键盘避让修复（[#17](https://github.com/tioners/OpenFicM/pull/17)）；感谢 [@mcxianyujun](https://github.com/mcxianyujun) 贡献自定义云端嵌入/重排序 API（[#10](https://github.com/tioners/OpenFicM/pull/10)）、供应商自定义 HTTP 请求头支持（[#11](https://github.com/tioners/OpenFicM/pull/11)）及问题反馈（[#13](https://github.com/tioners/OpenFicM/issues/13)）
 
 ## 社区
 

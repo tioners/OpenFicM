@@ -1,6 +1,6 @@
 # OpenFicM 项目交接记录
 
-最后更新：2026-12-16
+最后更新：2026-12-26
 
 这份文档用于让新的开发窗口快速恢复项目上下文。继续工作前先阅读本文件、根目录 AGENTS.md、README.md 和 mobile-rn/DESIGN.md。
 
@@ -10,7 +10,7 @@ OpenFicM 是 OpenFic 的 React Native Android 独立移动端重构，不是把�
 
 应用不是完全断网产品：作品数据和本地 Agent 运行时在手机上，用户仍可配置任意供应商的模型 API、获取供应商模型列表，并在首次启动时从 GitHub/Hugging Face 获取 Agent、Skill、嵌入和重排资源。API Base URL、Key、模型和供应商均由用户配置。
 
-当前正式版本：0.18.3（2026-12-16）。合入社区贡献者 `@mcxianyujun` 的两项 PR：支持自定义云端嵌入/重排序模型 API（#10）与供应商自定义 HTTP 请求头（#11）。0.18.2 修复 AGY 内核 `ask_user` 工具重复注册导致的启动失败；0.18.1 针对原版创作助手运行时完成五项工具调用效率治理并重写 GitHub 主页 README.md / README_EN.md。
+当前正式版本：0.19.0（2026-12-26）。合入社区贡献者 `@shenjiayee` 的三项 PR：支持 ChatGPT 订阅供应商（原版 Native 内核，#14）、统一章节/笔记/卷/技能引用宽松解析并补齐 `write_note` 分类名解析（#16）、修复 Android 助手页收起软键盘后输入栏悬空与再次弹出遮挡（#17，由 `@mcxianyujun` 反馈 #13）。0.18.3（2026-12-16）合入 `@mcxianyujun` 的两项 PR：支持自定义云端嵌入/重排序模型 API（#10）与供应商自定义 HTTP 请求头（#11）。0.18.2 修复 AGY 内核 `ask_user` 工具重复注册导致的启动失败；0.18.1 针对原版创作助手运行时完成五项工具调用效率治理并重写 GitHub 主页 README.md / README_EN.md。
 
 0.18.0（2026-12-08）将 `cli-harness-beta`（`0.18.0-cli-beta.1` ~ `beta.8`）的多内核能力转正合入 `main`，同步对接最新 `oh-story-claudecode`（v0.13.2）目录结构，并修复助手子智能体超时循环、写入后向量索引阻塞与 Chat 流式漏 `[DONE]` 假死问题。
 
@@ -21,7 +21,7 @@ OpenFicM 是 OpenFic 的 React Native Android 独立移动端重构，不是把�
 GitHub 仓库：
 
 - 源码：https://github.com/tioners/OpenFicM
-- 正式 Release：https://github.com/tioners/OpenFicM/releases/tag/v0.18.3
+- 正式 Release：https://github.com/tioners/OpenFicM/releases/tag/v0.19.0
 - 上游 OpenFic：https://github.com/syrizelink/OpenFic
 - Skill/Agent 内容来源：https://github.com/zenstory-ai/oh-story-claudecode（原 worldwonderer/oh-story-claudecode）
 
@@ -30,15 +30,15 @@ GitHub 仓库：
 ## 2. 当前交付状态
 
 - Git 分支：main
-- 最新源码提交：本次 0.18.3 发布提交，以 v0.18.3 标签为准
-- 本轮审查基线：2fd818e docs(readme): 同步新特性并在鸣谢中感谢贡献者 @mcxianyujun
-- Release 标签：v0.18.3
+- 最新源码提交：本次 0.19.0 发布提交，以 v0.19.0 标签为准
+- 本轮审查基线：8c46ddb fix(agent): 补齐 write_note 对笔记分类名称的解析与参数说明
+- Release 标签：v0.19.0
 - Android applicationId：com.openfic.mobile（Kotlin/Manifest namespace 保留 com.openfic.mobile.beta）
-- versionCode：35
-- versionName：0.18.3
+- versionCode：36
+- versionName：0.19.0
 - 最低 Android：9.0，minSdk 28
 - ABI：仅 arm64-v8a
-- Release APK：仓库根目录 OpenFicM-Android-0.18.3.apk；APK 和密钥均被 Git 忽略
+- Release APK：仓库根目录 OpenFicM-Android-0.19.0.apk；APK 和密钥均被 Git 忽略
 - 正式签名证书 SHA-256：c5dd7c047dc88fdeee64bd4311cddbe7ebc3ba60ea1485670b7543870dddf863
 
 0.16.0 继续使用 0.7.0 的正式证书，可以直接覆盖升级；内容是设置页二级菜单的系统返回键和上下文保留策略，见 docs/releases/v0.16.0.md。0.15.0 是助手能力对齐上游的一版（联网搜索、网页读取、计划、附件、角色关系、笔记分类、技能管理）并修复 Responses 接口的 `reasoning_text` 400，见 docs/releases/v0.15.0.md。0.14.0 的内容是限流治理、`reasoning_content` 400 修复和与上游的一轮对齐，见 docs/releases/v0.14.0.md 与下文"0.14.0 发布记录"。0.13.1 是 0.13.0 的补充加固：用户仍贴出 `properties[N].value = "STRING"` 的 400，用旧算法模拟 build 智能体 22 个工具可完整复现该报错（说明来自旧包），因此新版在请求组装处再加 `sanitizeGeminiSchema` 递归清洗——参数表出现字符串等非对象值就地改写为 `{ type }`，并让失败提示能识别 Gemini 格式错误、直接引导核对版本，详见 docs/releases/v0.13.1.md。0.13.0 的三件事：夜间模式（调色板代理 + 按明暗缓存样式表）、断连执行记录（占位消息落盘 + 重试注入已完成写操作摘要）、Gemini 400 根因修复（`toGeminiSchema` 把 properties 映射当成 schema），见 v0.13.0.md。0.12.1 去掉关键词预判（v0.12.1.md），0.12.0 助手回复改为 Markdown 渲染（v0.12.0.md），0.11.0 见 v0.11.0.md（该版发布时本文件未同步，已补记）。更早：0.10.3 弹层与对话滚动修复（v0.10.3.md）、0.10.2 独占事务外键失效导致的孤儿数据（v0.10.2.md）、0.10.1 文风选择器统一（v0.10.1.md）、0.10.0 蒸馏后台化与供应商接口选择（v0.10.0.md）。
@@ -276,6 +276,19 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 - Release 资产 OpenFicM-Android-0.10.3.apk，132,591,768 字节（126.45 MiB），SHA-256 C519D1E444425614669F7782E63C9E4647F35C1099E9780F1AC2EDFA2A8CB47E。
 - 包内核对：Hermes bundle（4,817,492 字节）按 1 字节命中全部 7 个新标识（jumpToBottom、sheetListScroll、questionScroll、formScroll 两处、modelSheetScroll、editSheetScroll、directoryListScroll），确认修复已进包。
 - 未做真机验证：进入定位最新、仅底部跟随、切页保留位置、悬浮按钮、长世界书条目保存、设置页与写作页弹层滚动都要在真机上确认一次。
+
+### 0.19.0 发布记录（2026-12-26，正式版）
+
+- 目标：合入社区贡献者 `@shenjiayee` 的三个 PR（#14 ChatGPT 订阅 Provider Native 内核、#16 章节/笔记/卷/技能引用宽松解析、#17 Android 助手页软键盘避让修复，#13 由 `@mcxianyujun` 反馈），补齐 `write_note` 分类名解析，并保持 Issue #12 开启以继续追踪 Codex 内核订阅适配。
+- 合入内容：
+  1. PR #17（`24d4158`）：`assistant-screen.tsx` 新增 Android 专用 `AssistantKeyboardArea`，按软键盘顶部坐标与聊天区外层容器实测底边计算重叠占位高度，收起键盘归零（已真机验证通过）。
+  2. PR #16（`dca6d47`）+ 补齐提交（`8c46ddb`）：新增 `src/agent/record-lookup.ts`、`lookupReferenceCandidates` 与 `findSkillByReference`，统一章节、笔记、卷和笔记分类（含 `write_note` 的 `category_id`）的 ID 优先 + 标题回退与引号剥离解析，原版与 CLI 内核 `activate_skill` 支持忽略大小写/空白差异并返回可用技能清单。
+  3. PR #14（`84664e2`）：新增 Android 原生 `ChatGptSubscriptionModule.kt`（系统浏览器 OAuth + PKCE、`127.0.0.1` 回调 `state` 校验、JWKS RS256 `id_token` 验签、Keystore AES-GCM `noBackupFilesDir` 凭据存储、官方 `/v1/responses` 流式转发与额度错误分类）与 `chatgpt_subscription` 供应商界面及流式正文增量展示；`assertKernelCompatibility` 限定订阅当前仅支持 Native 内核；顺手修复 `edit_chapter` 空串可选参数误判。
+- 正式版标识：`versionCode` 升至 `36`（同步 `app.json` 与 `build.gradle`，移除 `openficmParallelInstall` 重复写死的 `versionCode 36`），`versionName` 为 `0.19.0`，包名保持 `com.openfic.mobile`。
+- 验证：`npm run type-check`、`npx tsc --noEmit --noUnusedLocals --noUnusedParameters`、`npm run test:harness`（11 组 148 项断言全绿）全部通过。PR #17 已由社区真机验证，PR #14 登录链路未在本地重跑真机实测。
+- 构建：PowerShell 执行 `scripts/build-release.ps1`，Gradle `assembleRelease` BUILD SUCCESSFUL（2m02s，584 个任务，无 GGUF 条目）；`apksigner` v2 通过、正式证书仍为 `c5dd7c04…`；`aapt2` 报 package `com.openfic.mobile`、versionCode 36、versionName `0.19.0`、application-label `OpenFicM`、targetSdk 36、仅 `arm64-v8a`。
+- Release 资产 `OpenFicM-Android-0.19.0.apk`，70,885,564 字节（67.60 MiB），SHA-256 `34543EA4B7256466CE499F0192F514686F33840FEB050177F261AA1AA44EFDD1`。
+- 包内核对：Hermes bundle（5,368,184 字节）命中 `OpenFicMChatGptSubscription`、`chatgpt_subscription`、`additional_tools`、`OpenFicMChatGptDelta`、`resolveChapterReference`、`resolveNoteCategoryReference`、`lookupReferenceCandidates`、`findSkillByReference`、`AssistantKeyboardArea`；`classes2.dex` 命中 `ChatGptSubscriptionModule`。
 
 ### 0.18.3 发布记录（2026-12-16，正式版）
 
