@@ -11,9 +11,10 @@ export interface HarnessRuntimeEvent { kernel: CliKernel; stage: string; percent
 export interface HarnessRuntimeRelease { kernel: CliKernel; version: string; installedVersion?: string; pendingUserAction?: boolean }
 export type HarnessStatuses = Record<CliKernel, HarnessStatus>;
 export type HarnessNativeEvent = { runId: string; type: "stdout" | "stderr" | "tool" | "exit"; data?: string; code?: number; callId?: string; name?: string; argumentsJson?: string };
+
 export type HarnessStartAuth =
   | { kind: "apiKey"; apiKey: string; baseUrl: string }
-  | { kind: "chatgptSubscription"; ref: string };
+  | { kind: "chatgptSubscription"; ref: string; forceRefresh?: boolean };
 
 export interface HarnessStartOptions {
   runId: string; kernel: CliKernel; scope: string; arguments: string[]; settingsContent: string;

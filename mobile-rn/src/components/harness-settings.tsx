@@ -89,7 +89,19 @@ export function HarnessStatusPanel() {
   );
 }
 
-export function ModelKernelPicker({ model, provider, onClose, onSaved }: { model: Model | null; provider: Provider | null; onClose(): void; onSaved(): void }) {
+export function ModelKernelPicker({
+  model,
+  provider,
+  providerSignedIn,
+  onClose,
+  onSaved,
+}: {
+  model: Model | null;
+  provider: Provider | null;
+  providerSignedIn?: boolean;
+  onClose(): void;
+  onSaved(): void;
+}) {
   const [selected, setSelected] = useState<AssistantKernel>("native");
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -105,6 +117,20 @@ export function ModelKernelPicker({ model, provider, onClose, onSaved }: { model
     if (!model || !provider) return "供应商不存在";
     try { assertKernelCompatibility(kernel, { providerType: provider.type, baseUrl: provider.baseUrl, apiMode: provider.apiMode, modelId: model.modelId }); return ""; }
     catch (e) { return e instanceof Error ? e.message : "不兼容"; }
+  };
+  const optionDescription = (kernel: AssistantKernel): string => {
+    const invalid = compatibility(kernel);
+    if (invalid) return invalid;
+    const isSubscription = provider?.type === "chatgpt_subscription";
+    if (kernel === "agy") return "Gemini 兼容 API；需符合 AGY 的原生协议和接入规则";
+    if (kernel === "codex") {
+      return isSubscription
+        ? "复用当前 ChatGPT 订阅登录授权（无需 API Key），需先获取 Codex 内核增量包；作品写入继续使用应用工具"
+        : "OpenAI Responses API；作品写入继续使用应用工具";
+    }
+    return isSubscription
+      ? "原版创作助手，默认使用；复用当前 ChatGPT 订阅登录授权，无需下载 CLI"
+      : "原版创作助手，默认使用；兼容原有模型配置，无需下载 CLI";
   };
   const save = async () => {
     if (!model) return;
@@ -123,10 +149,13 @@ export function ModelKernelPicker({ model, provider, onClose, onSaved }: { model
         const invalid = compatibility(kernel);
         return <Pressable key={kernel} accessibilityRole="radio" accessibilityState={{ checked: selected === kernel, disabled: Boolean(invalid) }} onPress={() => { if (invalid) setError(invalid); else { setSelected(kernel); setError(""); } }} style={[styles.option, selected === kernel && styles.selected, invalid && styles.unavailable]}>
           <Text style={styles.optionTitle}>{selected === kernel ? "●" : "○"} {ASSISTANT_KERNEL_LABELS[kernel]}</Text>
-          <Text style={styles.hint}>{invalid || (kernel === "agy" ? "Gemini 兼容 API；需符合 AGY 的原生协议和接入规则" : kernel === "codex" ? "OpenAI Responses API；作品写入继续使用应用工具" : "原版创作助手，默认使用；兼容原有模型配置，无需下载 CLI")}</Text>
+          <Text style={styles.hint}>{optionDescription(kernel)}</Text>
         </Pressable>;
       })}
-      <Text style={styles.hint}>这里只保存内核偏好。真正运行前还会检查已获取的内核包是否可用，不会静默换内核或转换接口协议。</Text>
+      {provider?.type === "chatgpt_subscription" && providerSignedIn === false ? (
+        <Text style={styles.hint}>当前账号尚未登录：请先在“模型与供应商”页面登录 ChatGPT 后再开始创作。</Text>
+      ) : null}
+      <Text style={styles.hint}>这里只保存内核偏好。真正运行前还会检查已获取的内核包与登录状态是否可用，不会静默换内核或转换接口协议。</Text>
       {error ? <ErrorNotice message={error} /> : null}
       <Button label="保存内核选择" onPress={() => void save()} disabled={loading || Boolean(compatibility(selected))} loading={saving} />
       <Button label="取消" onPress={onClose} />

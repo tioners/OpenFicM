@@ -1,16 +1,18 @@
 # ChatGPT 订阅接入 Codex 内核设计
 
-最后更新：2026-12-23
+最后更新：2026-12-26
 
-状态：设计稿，尚未实现。基于 OpenFicM 0.18.3 的 Native 订阅实现（分支 `feat/chatgpt-subscription`，上游 PR #14）与 [ChatGPT 订阅 Provider 方案](CHATGPT_SUBSCRIPTION_PROVIDER.md)。
+状态：已在分支 `feat/chatgpt-subscription-codex` 完成代码实现、全套离线回归测试（11 组 155 项断言）与桌面端真实 Codex app-server 本地回环冒烟验证，待 Android 真机实测验收。基于 OpenFicM 0.19.0（已合入 Native 订阅 PR #14）与 [ChatGPT 订阅 Provider 方案](CHATGPT_SUBSCRIPTION_PROVIDER.md)。
 
 相关代码：
 - [kernel-policy.ts](../mobile-rn/src/agent/harness/kernel-policy.ts)
 - [api-profile.ts](../mobile-rn/src/agent/harness/api-profile.ts)
 - [harness/runtime.ts](../mobile-rn/src/agent/harness/runtime.ts)
 - [native-bridge.ts](../mobile-rn/src/agent/harness/native-bridge.ts)
+- [ChatGptCredentialStore.kt](../mobile-rn/android/app/src/main/java/com/openfic/mobile/beta/ChatGptCredentialStore.kt)
 - [ChatGptSubscriptionModule.kt](../mobile-rn/android/app/src/main/java/com/openfic/mobile/beta/ChatGptSubscriptionModule.kt)
 - [HarnessModule.kt](../mobile-rn/android/app/src/main/java/com/openfic/mobile/beta/HarnessModule.kt)
+- [codex-model-catalog.json](../mobile-rn/android/app/src/main/assets/harness/codex-model-catalog.json)
 
 ## 1. 目标与范围
 
@@ -312,9 +314,13 @@ type HarnessStartAuth =
 4. **UI 文案与提示**：`harness-settings.tsx`（内核选择提示）。
 5. **验证**：`npm run type-check`、`npm run test:harness`、正式/调试构建、真机验收。
 
-## 11. 待验证的开放问题
+## 11. 落地进展与待真机验证项
 
-- 内嵌 `rust-v0.172.0` 对 `openai_chatgpt_plan`、`supports_websockets`、`ACCESS_TOKEN` 以及不在 `codex-model-catalog.json` 中的套餐模型的实际行为。
-- ChatGPT 套餐 token 有效期与单轮最长运行时间的比例；是否需要轮内刷新重试（先按失败分类实现，真机观察后再决定是否提前刷新）。
-- 套餐额度/限流错误在 Codex app-server 事件中的具体错误码与文案，需真机抓取后确认分类映射。
-- 是否需要在设置页进一步展示当前工作区/账号明细（当前以 provider 名称中的邮箱与登录状态为主）。
+- **已落地核验（2026-12-26）**：
+  - 已从 `openai/codex@3d86e43b`（`rust-v0.172.0`）固化清洗后的 `mobile-rn/android/app/src/main/assets/harness/codex-model-catalog.json` 入包资产，并在 `HarnessModule.ensureSubscriptionModelInCatalog` 中为不在静态目录内的新订阅模型动态注入 `tool_mode: "direct"` + `use_responses_lite: true` 目录项（确保工具经 `additional_tools` 暴露且关闭 WebSocket / `service_tier`）。
+  - 已在 `MainApplication.kt` 初始化单一 `ChatGptCredentialStore` 实例并跨 `OpenFicMPackage` / `HarnessPackage` 共享，支持按账号 `ref` 串行刷新、退出登录代数（generation）校验与强杀关联 Codex 进程，以及轮初 401 时通过 `forceRefresh: true` 自动刷新并重启恢复一次线程。
+  - 全套离线回归测试（11 组 155 项断言）与桌面端真实 `codex app-server` 本地回环冒烟（API-Key 模式、目录内订阅模型 `gpt-6-luna`、目录外新订阅模型及刷新 token 后 `thread/resume`）均已通过。
+- **待 Android 真机实测确认**：
+  - 手机端 `rust-v0.172.0` ARM64 增量包直连 OpenAI 线上 SIWC 预览接口的端到端续写、工具审批与重启恢复表现。
+  - 套餐额度耗尽 / 频率受限在真实上游返回并经 Codex app-server 包装后的具体错误码与文案核对。
+  - 是否需要在设置页进一步展示当前工作区/账号明细（当前以 provider 名称中的邮箱与登录状态为主）。

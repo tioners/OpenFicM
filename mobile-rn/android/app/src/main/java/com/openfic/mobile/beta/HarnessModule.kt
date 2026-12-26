@@ -297,7 +297,8 @@ class HarnessModule(
           "chatgptSubscription" -> {
             if (kernel != "codex") throw SetupError("ChatGPT 订阅不支持 ${kernel.uppercase()} 内核")
             val ref = authMap.getString("ref") ?: throw SetupError("缺少 ChatGPT 订阅账号标识")
-            val lease = credentialStore.acquireAccessToken(ref)
+            val forceRefresh = authMap.hasKey("forceRefresh") && !authMap.isNull("forceRefresh") && authMap.getBoolean("forceRefresh")
+            val lease = credentialStore.acquireAccessToken(ref, forceRefresh)
             credentialSecret = lease.accessToken
             apiKeyBaseUrl = credentialStore.resource
             credentialRef = lease.ref

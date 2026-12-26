@@ -93,6 +93,10 @@ Gemini function declaration 使用大写 Schema 类型，并移除不受支持�
 
 ## 变更记录
 
+### 2026-12-26 - ChatGPT 订阅接入 Codex 内核（#12）
+
+抽取原生共享凭据组件 `ChatGptCredentialStore`（在 `MainApplication` 单例注入 `OpenFicMPackage` 与 `HarnessPackage`），使 `chatgpt_subscription` 供应商在保持原版（Native）默认可用的同时支持切换至 **Codex 内核**：原生层按账号 `ref` 串行刷新并将短期令牌直接写入 Codex 子进程 `ACCESS_TOKEN` 环境变量（纳入 `Session.secrets` 整行脱敏，退出登录时按代数校验并立即终止关联子进程）；固化清洗后的 `assets/harness/codex-model-catalog.json` 入包资产，并为不在静态目录中的新订阅模型动态补齐 `tool_mode: "direct"` + `use_responses_lite: true` 目录项；JS 层新增 `openai_chatgpt_plan` CLI Profile（固定官方地址、关闭 WebSocket、禁止自定义请求头）、按账号 `provider.id` 隔离订阅 `CODEX_HOME` 与会话线程、接入 Codex `final_answer` 实时 `onTextDelta` 流式预览，并支持轮初 401 单次强制刷新恢复。
+
 ### 2026-12-26 - ChatGPT 订阅供应商（Native 内核，#14）
 
 新增 Android 原生 `ChatGptSubscriptionModule` 与 `chatgpt_subscription` 供应商类型：通过系统浏览器完成 OAuth + PKCE 授权、`127.0.0.1` 随机端口回调 `state` 校验、JWKS RS256 `id_token` 验签与 `chatgpt.tokens.use.direct` scope 校验；凭据以 Android Keystore（`AES/GCM/NoPadding`）加密保存在 `noBackupFilesDir`，不进入 JS、SQLite 或备份。请求固定发往官方 `https://api.openai.com/v1/responses`（强制 `store: false`、`stream: true`，工具走 `additional_tools`）并向助手页推送流式文本增量；`assertKernelCompatibility` 当前限定订阅供应商仅支持 Native 内核。

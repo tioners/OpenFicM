@@ -13,19 +13,58 @@ import { findSkillByReference } from "../agent-policy";
 import { buildAgyProcessArguments, classifyAgyResult, createAgyLineDecoder } from "../agy/protocol";
 import { buildCliApiProfile, buildCliSecretEnvironment } from "./api-profile";
 import { assertKernelAvailable, type CliKernel } from "./kernel-policy";
-import { getHarnessStatuses, returnHarnessTool, startHarness, stopHarness, subscribeHarness, writeHarness } from "./native-bridge";
+import { getHarnessStatuses, returnHarnessTool, startHarness, stopHarness, subscribeHarness, writeHarness, type HarnessStartAuth } from "./native-bridge";
 import { CodexRpcPeer, codexBookBridgeApproval, codexFinalText, createJsonLineDecoder, isRecord } from "./protocol-client";
 import { buildHarnessWorkspace, enabledHarnessSkills, harnessUserPrompt } from "./workspace";
 
-type Input = Parameters<typeof runAgent>[0] & { kernel: CliKernel; resendAttempt?: number };
+type Input = Parameters<typeof runAgent>[0] & {
+  kernel: CliKernel;
+  resendAttempt?: number;
+  forceSubscriptionRefresh?: boolean;
+};
+
 export class HarnessRunError extends Error {
   /** 上游瞬时故障的种类；本轮已有模型输出、调用过工具，或错误与上游无关时为 null。 */
-  constructor(message: string, readonly trace: AgentRunTrace, readonly transient: "server" | "rate-limit" | null = null) { super(message); this.name = "HarnessRunError"; }
+  constructor(
+    message: string,
+    readonly trace: AgentRunTrace,
+    readonly transient: "server" | "rate-limit" | null = null,
+    readonly subscriptionAuthRefreshable = false,
+  ) {
+    super(message);
+    this.name = "HarnessRunError";
+  }
 }
+
 const ASK_USER_TOOL: AgentToolDefinition = {
   name: "ask_user", description: "向作者询问创作方向或澄清当前需求",
   parameters: { type: "object", properties: { questions: { type: "array", items: { type: "object", properties: { title: { type: "string" }, description: { type: "string" }, options: { type: "array", items: { type: "object", properties: { label: { type: "string" }, description: { type: "string" } }, required: ["label"] } } }, required: ["title"] } } }, required: ["questions"] },
 };
+
+const SUBSCRIPTION_USAGE_LIMIT_PATTERN = /subscription_sharing_usage_limit_exceeded|subscription_sharing_usage_unavailable|usage_limit_reached/i;
+const SUBSCRIPTION_REFRESHABLE_401_PATTERN = /(?:\bHTTP|\bstatus(?:\s+code)?\b|status_code|\bunexpected\s+status|\berror\s+code|\bcode)\s*[:=]?\s*["']?401\b|\b401\s+unauthorized\b|\bunauthorized\b|token[_\s-]*expired|invalid_api_key/i;
+const SUBSCRIPTION_FORBIDDEN_403_PATTERN = /(?:\bHTTP|\bstatus(?:\s+code)?\b|status_code|\bunexpected\s+status|\berror\s+code|\bcode)\s*[:=]?\s*["']?403\b|\b403\s+forbidden\b|missing\s+plan\s+permission/i;
+
+function formatCodexErrorObject(error: unknown): string {
+  if (!isRecord(error)) return "";
+  const message = text(error.message);
+  const details = text(error.additionalDetails);
+  const code = text(error.code);
+  const combined = [message, details, code].filter(Boolean).join(" · ");
+  return combined;
+}
+
+function normalizeSubscriptionErrorMessage(rawMessage: string): string {
+  if (!rawMessage) return rawMessage;
+  if (SUBSCRIPTION_USAGE_LIMIT_PATTERN.test(rawMessage)) {
+    return "ChatGPT 套餐额度已用尽或暂不可用，请前往 ChatGPT 查看用量（不会自动切换到单独计费的 API Key）。";
+  }
+  if ((SUBSCRIPTION_REFRESHABLE_401_PATTERN.test(rawMessage) || SUBSCRIPTION_FORBIDDEN_403_PATTERN.test(rawMessage))
+    && !rawMessage.includes("重新授权") && !rawMessage.includes("登录 ChatGPT")) {
+    return `ChatGPT 授权无效、已过期或没有套餐权限，请在“设置 → 模型与供应商”重新授权（${rawMessage}）`;
+  }
+  return rawMessage;
+}
 
 /**
  * CLI 内核把应用工具都映射到同一个 openficm MCP 服务名下。
@@ -72,26 +111,57 @@ function waitForResend(milliseconds: number, signal?: AbortSignal): Promise<void
 /**
  * 上游瞬时故障时整轮重发，次数取"连接"设置。runCliAgent 只在本轮没有任何模型输出、也没有调用过工具时
  * 才把错误标成瞬时，所以重发不会重复写入作品；一旦开始输出或用过工具，就原样报错。
+ * 订阅模式下若缓存的短期 access_token 在轮初被上游 401 拒绝，允许强制刷新令牌并重启一次进程恢复线程。
  */
 export async function runCliAgentWithRetry(input: Input): Promise<AgentRunResult> {
   const retry = await getConnectionRetrySettings();
-  for (let attempt = 1; ; attempt += 1) {
-    try { return await runCliAgent(attempt === 1 ? input : { ...input, resendAttempt: attempt }); }
-    catch (error) {
-      if (!(error instanceof HarnessRunError) || !error.transient) throw error;
+  let authRefreshed = false;
+  let transientAttempt = 1;
+  for (;;) {
+    try {
+      return await runCliAgent({
+        ...input,
+        ...(transientAttempt > 1 ? { resendAttempt: transientAttempt } : {}),
+        ...(authRefreshed ? { forceSubscriptionRefresh: true } : {}),
+      });
+    } catch (error) {
+      if (!(error instanceof HarnessRunError)) throw error;
+      if (error.subscriptionAuthRefreshable && !authRefreshed) {
+        authRefreshed = true;
+        continue;
+      }
+      if (!error.transient) throw error;
       const limit = attemptLimit(error.transient === "rate-limit" ? retry.maxRateLimitAttempts : retry.maxServerErrorAttempts);
-      if (attempt >= limit) throw error;
-      await waitForResend(resendDelay(error.transient, attempt), input.signal);
+      if (transientAttempt >= limit) throw error;
+      await waitForResend(resendDelay(error.transient, transientAttempt), input.signal);
+      transientAttempt += 1;
+      authRefreshed = false;
     }
   }
 }
 
 export async function runCliAgent(input: Input): Promise<AgentRunResult> {
   cancelled(input.signal);
+  input.onTextDelta?.("");
   const runId = createId();
+  const isSubscription = input.selection.provider.type === "chatgpt_subscription";
   const agentName = input.kernel === "agy" ? "AGY 创作助手" : "Codex 创作助手";
   const rootId = createId();
-  const trace: AgentRunTrace = { version: 1, id: runId, status: "running", primaryAgentId: input.kernel, primaryAgentName: agentName, collaborationRequired: false, startedAt: new Date().toISOString(), events: [{ id: rootId, kind: "agent", status: "running", title: agentName, agentName, detail: input.resendAttempt ? `上一次请求遇到上游瞬时错误，自动重发（第 ${input.resendAttempt} 次尝试）` : "检查手机本地 CLI", startedAt: new Date().toISOString() }] };
+  const initialDetail = input.forceSubscriptionRefresh
+    ? "刷新 ChatGPT 访问令牌并重新连接本地 CLI"
+    : input.resendAttempt
+      ? `上一次请求遇到上游瞬时错误，自动重发（第 ${input.resendAttempt} 次尝试）`
+      : "检查手机本地 CLI";
+  const trace: AgentRunTrace = {
+    version: 1,
+    id: runId,
+    status: "running",
+    primaryAgentId: input.kernel,
+    primaryAgentName: agentName,
+    collaborationRequired: false,
+    startedAt: new Date().toISOString(),
+    events: [{ id: rootId, kind: "agent", status: "running", title: agentName, agentName, detail: initialDetail, startedAt: new Date().toISOString() }],
+  };
   const safeText = (value: string) => input.selection.apiKey ? value.split(input.selection.apiKey).join("[redacted]") : value;
   const safeTraceText = (value: unknown) => safeText(traceText(value));
   const publish = () => input.onTrace?.({ ...trace, events: trace.events.map(event => ({ ...event })) });
@@ -121,8 +191,24 @@ export async function runCliAgent(input: Input): Promise<AgentRunResult> {
     assertKernelAvailable(input.kernel, statuses);
     cancelled(input.signal);
     const customHeaders = await getProviderCustomHeaders(input.selection.provider);
-    const profile = buildCliApiProfile(input.kernel, { providerType: input.selection.provider.type, apiMode: input.selection.provider.apiMode, baseUrl: input.selection.provider.baseUrl, modelId: input.selection.model.modelId, customHeaders });
-    const launchEnvironment = buildCliSecretEnvironment(profile, input.selection.apiKey);
+    const profile = buildCliApiProfile(input.kernel, {
+      providerType: input.selection.provider.type,
+      apiMode: input.selection.provider.apiMode,
+      baseUrl: input.selection.provider.baseUrl,
+      modelId: input.selection.model.modelId,
+      customHeaders,
+    });
+    const startAuth: HarnessStartAuth = profile.authKind === "chatgptSubscription"
+      ? {
+          kind: "chatgptSubscription",
+          ref: input.selection.provider.id,
+          ...(input.forceSubscriptionRefresh ? { forceRefresh: true } : {}),
+        }
+      : {
+          kind: "apiKey",
+          apiKey: buildCliSecretEnvironment(profile, input.selection.apiKey)[profile.apiKeyEnvironmentName],
+          baseUrl: profile.publicEnvironment.GOOGLE_GEMINI_BASE_URL || input.selection.provider.baseUrl,
+        };
     const [agents, rules, skills, permissions, activeAgentId, retry, searchProviders, attachments, webFetch, manageSkills] = await Promise.all([
       getAgentDefinitions(), getAgentRules(), getAgentSkills(), getToolPermissions(), getSetting("agent.activeDefinitionId"), getConnectionRetrySettings(),
       listSearchProviders(), input.sessionId ? listAttachments(input.sessionId) : Promise.resolve([]), getSetting("web.fetchEnabled"), getSetting("agent.skillManagement"),
@@ -144,6 +230,7 @@ export async function runCliAgent(input: Input): Promise<AgentRunResult> {
     let toolCount = 0;
     const executeTool = async (name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
       usedTools = true;
+      input.onTextDelta?.("");
       cancelled(input.signal);
       if (completed) throw new Error("CLI 任务已结束");
       if (!allowed.has(name)) throw new Error("工具不在当前创作助手白名单中");
@@ -192,7 +279,10 @@ export async function runCliAgent(input: Input): Promise<AgentRunResult> {
       toolQueue = result.catch(() => {});
       return result;
     };
-    const scope = `${input.project.id}:${input.sessionId ?? "unsaved"}:${input.selection.model.id}`;
+    // 非订阅保持旧 scope 格式以兼容老用户会话；订阅模式拼入 provider.id 按账号 + 作品 + 模型隔离 CODEX_HOME 与线程记录。
+    const scope = isSubscription
+      ? `${input.project.id}:${input.selection.provider.id}:${input.sessionId ?? "unsaved"}:${input.selection.model.id}`
+      : `${input.project.id}:${input.sessionId ?? "unsaved"}:${input.selection.model.id}`;
     const conversationKey = `assistant.cli.conversation.${input.kernel}.${encodeURIComponent(scope)}`;
     const savedConversation = input.sessionId ? await getSetting(conversationKey) : null;
     const prompt = harnessUserPrompt(input.history, Boolean(savedConversation), input.kernel);
@@ -204,25 +294,39 @@ export async function runCliAgent(input: Input): Promise<AgentRunResult> {
     const completeCodexTurn = (turn: Record<string, unknown>) => {
       const status = text(turn.status);
       if (status === "completed") success(codexFinalText(turn, items));
-      else fail(new Error(status === "interrupted" ? "已取消本次任务" : text(isRecord(turn.error) ? turn.error.message : "") || `Codex 创作任务失败：${status || "未知状态"}`));
+      else fail(new Error(status === "interrupted" ? "已取消本次任务" : formatCodexErrorObject(turn.error) || `Codex 创作任务失败：${status || "未知状态"}`));
     };
     if (input.kernel === "codex") {
       peer = new CodexRpcPeer(line => writeHarness(runId, line), (method, params) => {
         if (params.threadId && threadId && params.threadId !== threadId) return;
+        if (method === "item/started" && isRecord(params.item) && params.item.type === "agentMessage") {
+          const id = text(params.item.id);
+          const phase = text(params.item.phase) || undefined;
+          items.set(id, { text: text(params.item.text), phase });
+          if (phase && phase !== "commentary") input.onTextDelta?.("");
+        }
         if (method === "item/agentMessage/delta") {
-          const id = text(params.itemId); const old = items.get(id) ?? { text: "" };
-          old.text += text(params.delta); items.set(id, old); if (old.text) producedOutput = true; update(rootId, { detail: safeText(old.text.slice(-500)) });
+          const id = text(params.itemId);
+          const old = items.get(id) ?? { text: "" };
+          const delta = text(params.delta);
+          old.text += delta;
+          items.set(id, old);
+          if (old.text) producedOutput = true;
+          update(rootId, { detail: safeText(old.text.slice(-500)) });
+          if (delta && old.phase !== "commentary") input.onTextDelta?.(safeText(delta));
         }
         if (method === "item/completed" && isRecord(params.item) && params.item.type === "agentMessage") {
-          items.set(text(params.item.id), { text: text(params.item.text), phase: text(params.item.phase) });
+          const phase = text(params.item.phase) || undefined;
+          items.set(text(params.item.id), { text: text(params.item.text), phase });
           if (text(params.item.text)) producedOutput = true;
+          if (phase === "commentary") input.onTextDelta?.("");
         }
         if (method === "turn/completed" && isRecord(params.turn)) {
           const id = text(params.turn.id); completedTurns.set(id, params.turn);
           if (id === activeTurnId) completeCodexTurn(params.turn);
         }
         if (method === "error" && params.willRetry === false) {
-          fail(new Error(text(isRecord(params.error) ? params.error.message : "") || "Codex 请求失败"));
+          fail(new Error(formatCodexErrorObject(params.error) || "Codex 请求失败"));
         }
       }, async (method, params) => {
         if (method === "mcpServer/elicitation/request") return codexBookBridgeApproval(params, allowed);
@@ -249,7 +353,14 @@ export async function runCliAgent(input: Input): Promise<AgentRunResult> {
     const codexDecoder = createJsonLineDecoder(value => peer?.receive(value));
     const agyDecoder = createAgyLineDecoder(event => {
       if (event.kind === "init") conversationId = event.conversationId;
-      else if (event.kind === "step" && event.stepType === "agent_response") { if (event.textDelta) producedOutput = true; update(rootId, { detail: safeText(event.textDelta.slice(-500)) }); }
+      else if (event.kind === "step" && event.stepType === "agent_response") {
+        if (event.textDelta) {
+          producedOutput = true;
+          const clean = safeText(event.textDelta);
+          update(rootId, { detail: clean.slice(-500) });
+          input.onTextDelta?.(clean);
+        }
+      }
       else if (event.kind === "result") {
         conversationId = event.conversationId || conversationId;
         const status = classifyAgyResult(event.status);
@@ -288,11 +399,7 @@ export async function runCliAgent(input: Input): Promise<AgentRunResult> {
       scope,
       arguments: argv,
       settingsContent: profile.settingsContent,
-      auth: {
-        kind: "apiKey",
-        apiKey: launchEnvironment[profile.apiKeyEnvironmentName],
-        baseUrl: profile.publicEnvironment.GOOGLE_GEMINI_BASE_URL || input.selection.provider.baseUrl,
-      },
+      auth: startAuth,
       modelId: input.selection.model.modelId,
       files,
       tools: tools.map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.parameters })),
@@ -305,7 +412,12 @@ export async function runCliAgent(input: Input): Promise<AgentRunResult> {
       await peer.request("initialize", { clientInfo: { name: "openficm_android", title: "OpenFicM", version: "0.19.0" }, capabilities: { experimentalApi: true } });
       await peer.notify("initialized");
       const thread = await peer.request(savedConversation ? "thread/resume" : "thread/start", {
-        ...(savedConversation ? { threadId: savedConversation } : {}), model: input.selection.model.modelId, modelProvider: "openficm", cwd: native.cwd, approvalPolicy: "on-request", sandbox: "read-only",
+        ...(savedConversation ? { threadId: savedConversation } : {}),
+        model: input.selection.model.modelId,
+        modelProvider: profile.modelProvider,
+        cwd: native.cwd,
+        approvalPolicy: "on-request",
+        sandbox: "read-only",
       });
       if (!isRecord(thread.thread) || !text(thread.thread.id)) throw new Error("Codex 未返回有效的线程标识");
       threadId = text(thread.thread.id); conversationId = threadId;
@@ -321,10 +433,20 @@ export async function runCliAgent(input: Input): Promise<AgentRunResult> {
     trace.status = "completed"; trace.completedAt = new Date().toISOString(); update(rootId, { status: "completed", detail: "创作请求已完成", completedAt: trace.completedAt });
     return { content: safeText(content), trace: { ...trace, events: trace.events.map(event => ({ ...event })) } };
   } catch (error) {
-    const message = safeText(error instanceof Error ? error.message : "手机 CLI 运行失败");
+    const rawMessage = safeText(error instanceof Error ? error.message : "手机 CLI 运行失败");
+    const subscriptionRefreshable = Boolean(
+      isSubscription
+      && !input.forceSubscriptionRefresh
+      && started
+      && !producedOutput
+      && !usedTools
+      && SUBSCRIPTION_REFRESHABLE_401_PATTERN.test(rawMessage)
+      && !SUBSCRIPTION_FORBIDDEN_403_PATTERN.test(rawMessage),
+    );
+    const message = isSubscription ? normalizeSubscriptionErrorMessage(rawMessage) : rawMessage;
     trace.status = "error"; trace.completedAt = new Date().toISOString(); update(rootId, { status: "error", detail: message, completedAt: trace.completedAt });
-    const transient = producedOutput || usedTools ? null : classifyTransientModelError(message);
-    throw new HarnessRunError(message, { ...trace, events: trace.events.map(event => ({ ...event })) }, transient);
+    const transient = producedOutput || usedTools || subscriptionRefreshable ? null : classifyTransientModelError(rawMessage);
+    throw new HarnessRunError(message, { ...trace, events: trace.events.map(event => ({ ...event })) }, transient, subscriptionRefreshable);
   } finally {
     if (timer) clearTimeout(timer);
     input.signal?.removeEventListener("abort", abort);

@@ -8,7 +8,7 @@
  */
 export const TRANSIENT_CHANNEL_PATTERN = /(get_channel_failed|channel\s*not\s*available|cpu\s*overload|重试渠道均失败|渠道.*失败|overloaded)/i;
 // 额度/余额类 429 与限流不同：等多久都不会恢复，重试只是浪费时间和请求数。
-export const QUOTA_EXHAUSTED_PATTERN = /(quota|insufficient|billing|balance|credit|额度|余额|欠费|配额)/i;
+export const QUOTA_EXHAUSTED_PATTERN = /(quota|insufficient|billing|balance|credit|subscription_sharing_usage|usage[_\s-]*limit|额度|余额|欠费|配额)/i;
 
 // CLI 内核只在错误文字里带回上游状态：认 HTTP 状态、状态字段和网关、Google 接口常见的瞬时故障措辞。
 const TRANSIENT_STATUS_PATTERN = new RegExp([

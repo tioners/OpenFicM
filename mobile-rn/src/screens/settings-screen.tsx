@@ -477,7 +477,13 @@ export function SettingsScreen() {
     <Screen scroll>
       <Header title="模型与供应商" onBack={() => setActiveCategory(null)} />
       <HarnessStatusPanel />
-      <ModelKernelPicker model={kernelModel} provider={providers.find(provider => provider.id === kernelModel?.providerId) ?? null} onClose={() => setKernelModel(null)} onSaved={() => { void load(); refreshData(); }} />
+      <ModelKernelPicker
+        model={kernelModel}
+        provider={providers.find(provider => provider.id === kernelModel?.providerId) ?? null}
+        providerSignedIn={kernelModel ? chatGptSessions[kernelModel.providerId] : undefined}
+        onClose={() => setKernelModel(null)}
+        onSaved={() => { void load(); refreshData(); }}
+      />
       {error ? <View style={styles.errorWrap}><ErrorNotice message={error} onRetry={() => void load()} /></View> : null}
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>供应商</Text>
@@ -523,7 +529,7 @@ export function SettingsScreen() {
 
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>ChatGPT 订阅</Text>
-        <Text style={styles.sectionHint}>使用 ChatGPT 套餐处理符合条件的创作请求，仅支持原版（Native）内核。所需的章节和设定会发送给 OpenAI。</Text>
+        <Text style={styles.sectionHint}>使用 ChatGPT 套餐处理符合条件的创作请求，支持原版（Native，默认）与 Codex 内核（需获取 Codex 增量包）。所需的章节和设定会发送给 OpenAI。</Text>
         <View style={styles.subscriptionActions}>
           <Button label="通过 ChatGPT 登录" size="small" disabled={chatGptSigningIn} onPress={() => void connectChatGpt()} />
           {chatGptSigningIn ? (

@@ -30,8 +30,11 @@ export function isAssistantKernel(value: unknown): value is AssistantKernel {
 
 /** 只校验内核与接口协议是否匹配；不按供应商域名或模型限定内核，不自动换内核或转换协议，内核由用户明确选择。 */
 export function assertKernelCompatibility(kernel: AssistantKernel, profile: KernelModelProfile): void {
-  if (profile.providerType === "chatgpt_subscription" && kernel !== "native") {
-    throw new KernelConfigurationError("ChatGPT 订阅当前仅支持 Native 内核");
+  if (profile.providerType === "chatgpt_subscription") {
+    if (kernel === "agy") {
+      throw new KernelConfigurationError("ChatGPT 订阅不支持 AGY 内核（AGY 仅支持 Gemini 兼容接口），请选择原版或 Codex 内核");
+    }
+    return;
   }
   if (kernel === "agy" && profile.providerType !== "google-genai") {
     throw new KernelConfigurationError("AGY 的 API-Key 模式需要 Gemini 兼容接口。请配置供应商的 Gemini 接口地址；不能把 OpenAI Chat Completions 或 Responses 地址直接当作 AGY 接口");

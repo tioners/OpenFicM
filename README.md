@@ -50,7 +50,7 @@ OpenFicM 把完整的作品数据模型和 Agent 工具链都搬到了手机本�
 ## 快速上手
 
 1. **初始化运行资源**：首次启动点击“一键拉取并预热”，从 GitHub 与 Hugging Face 拉取并校验基础 Agent/Skill 目录和本地中文嵌入/重排模型（约 225 MB，校验大小与 SHA-256）；也可以跳过本地模型，在“设置 → 索引”接入云端嵌入/重排 API。
-2. **配置模型与供应商**：进入“设置 → 模型与供应商”，填写 Base URL 与 API Key（支持 **OpenAI-compatible Chat Completions / Responses**、**Google Gemini**、**Anthropic**，并可自定义 HTTP 请求头如 OpenCode Go 的 `x-opencode-session`），或直接使用 **ChatGPT 订阅**登录（原版内核）；点击获取模型列表即可一键添加并设为默认模型。
+2. **配置模型与供应商**：进入“设置 → 模型与供应商”，填写 Base URL 与 API Key（支持 **OpenAI-compatible Chat Completions / Responses**、**Google Gemini**、**Anthropic**，并可自定义 HTTP 请求头如 OpenCode Go 的 `x-opencode-session`），或直接使用 **ChatGPT 订阅**登录（支持原版与 Codex 内核）；点击获取模型列表即可一键添加并设为默认模型。
 3. **可选切换助手内核**：默认使用**原版内核**即可直接开写；如需为某个模型启用 **Codex** 或 **AGY** 内核，可在对应模型项里切换并按需下载对应运行包。
 4. **新建或导入作品**：在书架新建作品，或直接导入已有 TXT / Markdown / EPUB 小说自动分章，进入助手页开始协作创作。
 

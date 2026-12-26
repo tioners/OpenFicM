@@ -379,14 +379,14 @@ class ChatGptCredentialStore(context: Context) {
     return synchronized(lockFor(normalized)) { loadLocked(normalized)?.has("refresh_token") == true }
   }
 
-  internal fun acquireAccessToken(ref: String): ChatGptAccessTokenLease {
+  internal fun acquireAccessToken(ref: String, forceRefresh: Boolean = false): ChatGptAccessTokenLease {
     val normalized = validateRef(ref)
     return synchronized(lockFor(normalized)) {
       val record = loadLocked(normalized)
       if (record == null || !record.has("refresh_token")) {
         throw ChatGptSubscriptionException("CHATGPT_AUTH_REQUIRED", "请先在模型供应商设置中登录 ChatGPT。")
       }
-      if (record.getLong("expires_at") - System.currentTimeMillis() <= 60_000L) {
+      if (forceRefresh || record.getLong("expires_at") - System.currentTimeMillis() <= 60_000L) {
         mergeTokens(
           record,
           grant(

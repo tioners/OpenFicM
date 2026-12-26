@@ -50,7 +50,7 @@ Download only from this repository's Releases. If Android reports a signature co
 ## Quick start
 
 1. **Initialize runtime assets** — on first launch, tap the one-tap setup button to download and verify the base Agent/Skill catalog and local Chinese embedding/reranking models (~225 MB from GitHub and Hugging Face, verified by size and SHA-256), or skip the local models and configure cloud embedding/reranking APIs in Settings → Index.
-2. **Configure a provider and model** — open Settings → Models & Providers, enter your Base URL and API Key (**OpenAI-compatible Chat Completions / Responses**, **Google Gemini**, or **Anthropic**, with optional per-provider custom HTTP headers such as `x-opencode-session` for OpenCode Go), or sign in directly under **ChatGPT Subscription** (Native kernel), then fetch the model list and pick a default model.
+2. **Configure a provider and model** — open Settings → Models & Providers, enter your Base URL and API Key (**OpenAI-compatible Chat Completions / Responses**, **Google Gemini**, or **Anthropic**, with optional per-provider custom HTTP headers such as `x-opencode-session` for OpenCode Go), or sign in directly under **ChatGPT Subscription** (Native and Codex kernels), then fetch the model list and pick a default model.
 3. **Optional kernel switch** — use the default **Native** kernel immediately, or assign **Codex** / **AGY** to specific models and fetch their incremental runtime packs on demand.
 4. **Create or import a book** — start a new project on the shelf or import an existing TXT / Markdown / EPUB novel with automatic chapter splitting.
 

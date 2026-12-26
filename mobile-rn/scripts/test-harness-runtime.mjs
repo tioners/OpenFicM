@@ -235,3 +235,93 @@ test('Codex upstream failures are resent on a fresh thread',async()=>{
  const result=await runCliAgentWithRetry(input('codex'));
  assert.equal(result.content,'创作完成');assert.equal(f.starts,2);assert.equal(f.writes.filter(x=>x.method==='thread/start').length,2);assert.equal(f.writes.filter(x=>x.method==='thread/resume').length,0);
 });
+
+function subscriptionInput(ref='11111111-2222-4333-8444-555555555555',extras={}){
+ return input('codex',{
+  selection:{
+   provider:{id:ref,name:'ChatGPT 订阅',type:'chatgpt_subscription',apiMode:'responses',baseUrl:'https://api.openai.com/v1'},
+   model:{id:'sub-model-1',modelId:'gpt-6-luna'},
+   apiKey:'',
+  },
+  ...extras,
+ });
+}
+test('ChatGPT subscription Codex passes chatgptSubscription ref without apiKey and uses openai_chatgpt_plan',async()=>{
+ const f=fixture('codex');
+ const apiKeyRun=await runCliAgent(input('codex'));
+ assert.equal(apiKeyRun.content,'创作完成');
+ assert.equal(f.start.scope,'book-1:chat-1:model-1');
+ assert.equal(f.writes.find(x=>x.method==='thread/start').params.modelProvider,'openficm');
+
+ const f2=fixture('codex');
+ const subRef='11111111-2222-4333-8444-555555555555';
+ const result=await runCliAgent(subscriptionInput(subRef));
+ assert.equal(result.content,'创作完成');
+ assert.deepEqual(f2.start.auth,{kind:'chatgptSubscription',ref:subRef});
+ assert.equal(f2.start.scope,`book-1:${subRef}:chat-1:sub-model-1`);
+ assert.equal(f2.writes.find(x=>x.method==='thread/start').params.modelProvider,'openai_chatgpt_plan');
+ assert.ok(!f2.start.settingsContent.includes('OPENFICM_CODEX_API_KEY'));
+ assert.ok(f2.start.settingsContent.includes('model_provider = "openai_chatgpt_plan"'));
+});
+test('different ChatGPT subscription accounts isolate Codex scopes and thread resumption',async()=>{
+ const f=fixture('codex');
+ const accountA='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+ const accountB='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+ await runCliAgent(subscriptionInput(accountA));
+ const scopeA=f.start.scope;
+ f.writes=[];
+ await runCliAgent(subscriptionInput(accountB,{history:[turn('u1','user','first'),turn('a1','assistant','ans',answeredBy('codex')),turn('u2','user','second')]}));
+ assert.notEqual(f.start.scope,scopeA);
+ assert.ok(f.writes.some(x=>x.method==='thread/start'));
+ assert.equal(f.writes.some(x=>x.method==='thread/resume'),false);
+ f.writes=[];
+ await runCliAgent(subscriptionInput(accountA,{history:[turn('u1','user','first'),turn('a1','assistant','ans',answeredBy('codex')),turn('u2','user','resume A')]}));
+ const resumed=f.writes.find(x=>x.method==='thread/resume');
+ assert.ok(resumed);
+ assert.equal(resumed.params.threadId,'thread-1');
+ assert.equal(resumed.params.modelProvider,'openai_chatgpt_plan');
+});
+test('ChatGPT subscription pre-output 401 refreshes token once, while quota exhaustion or persistent 401 does not loop',async()=>{
+ const f=fixture('codex');
+ const subRef='11111111-2222-4333-8444-555555555555';
+ await f.settings.set(`assistant.cli.conversation.codex.${encodeURIComponent(`book-1:${subRef}:chat-1:sub-model-1`)}`,'saved-thread-9');
+ let turns=0;
+ f.onTurn=async()=>{
+  if(++turns===1)f.stdout({method:'error',params:{error:{message:'unexpected status 401 Unauthorized: token_expired'},willRetry:false}});
+  else f.finish();
+ };
+ const recovered=await runCliAgentWithRetry(subscriptionInput(subRef,{history:[turn('u1','user','old'),turn('a1','assistant','ok',answeredBy('codex')),turn('u2','user','继续')]}));
+ assert.equal(recovered.content,'创作完成');
+ assert.equal(f.starts,2);
+ assert.deepEqual(f.startList[0].auth,{kind:'chatgptSubscription',ref:subRef});
+ assert.deepEqual(f.startList[1].auth,{kind:'chatgptSubscription',ref:subRef,forceRefresh:true});
+ assert.equal(f.writes.filter(x=>x.method==='thread/resume').length,2);
+
+ const fQuota=fixture('codex');
+ fQuota.onTurn=async()=>fQuota.stdout({method:'error',params:{error:{message:'HTTP 429: subscription_sharing_usage_limit_exceeded'},willRetry:false}});
+ await assert.rejects(runCliAgentWithRetry(subscriptionInput(subRef)),/套餐额度已用尽/);
+ assert.equal(fQuota.starts,1);
+
+ const f401=fixture('codex');
+ f401.onTurn=async()=>f401.stdout({method:'error',params:{error:{message:'HTTP 401 Unauthorized'},willRetry:false}});
+ await assert.rejects(runCliAgentWithRetry(subscriptionInput(subRef)),/重新授权/);
+ assert.equal(f401.starts,2);
+});
+test('Codex streams final_answer text deltas to onTextDelta while filtering commentary',async()=>{
+ const f=fixture('codex');
+ let liveText='';
+ const onTextDelta=delta=>{liveText=delta?liveText+delta:''};
+ f.onTurn=async()=>{
+  f.stdout({method:'item/started',params:{threadId:'thread-1',item:{id:'c1',type:'agentMessage',phase:'commentary',text:''}}});
+  f.stdout({method:'item/agentMessage/delta',params:{threadId:'thread-1',itemId:'c1',delta:'内部思考草稿'}});
+  f.stdout({method:'item/completed',params:{threadId:'thread-1',item:{id:'c1',type:'agentMessage',phase:'commentary',text:'内部思考草稿'}}});
+  f.stdout({method:'item/started',params:{threadId:'thread-1',item:{id:'a1',type:'agentMessage',phase:'final_answer',text:''}}});
+  f.stdout({method:'item/agentMessage/delta',params:{threadId:'thread-1',itemId:'a1',delta:'第一段正文，'}});
+  f.stdout({method:'item/agentMessage/delta',params:{threadId:'thread-1',itemId:'a1',delta:'第二段正文。'}});
+  f.stdout({method:'item/completed',params:{threadId:'thread-1',item:{id:'a1',type:'agentMessage',phase:'final_answer',text:'第一段正文，第二段正文。'}}});
+  f.stdout({method:'turn/completed',params:{threadId:'thread-1',turn:{id:'turn-1',status:'completed',items:[{type:'agentMessage',id:'c1',phase:'commentary',text:'内部思考草稿'},{type:'agentMessage',id:'a1',phase:'final_answer',text:'第一段正文，第二段正文。'}]}}});
+ };
+ const result=await runCliAgent(subscriptionInput(undefined,{onTextDelta}));
+ assert.equal(liveText,'第一段正文，第二段正文。');
+ assert.equal(result.content,'第一段正文，第二段正文。');
+});

@@ -184,3 +184,51 @@ test('unknown tools and foreign or remote MCP servers never receive permission',
 test('MCP login, URL and data-collection elicitations are declined',()=>{
  for(const params of [{...elicitation,mode:'url'},{...elicitation,_meta:{codex_approval_kind:'user_verification',tool_name:'read_chapter'}},{...elicitation,requestedSchema:{type:'object',properties:{password:{type:'string'}}}},{...elicitation,requestedSchema:{type:'object',properties:{},required:['token']}}]) assert.deepEqual(protocol.codexBookBridgeApproval(params,new Set(['read_chapter'])),{action:'decline'});
 });
+
+const subscription = { providerType: 'chatgpt_subscription', baseUrl: 'https://api.openai.com/v1', apiMode: 'responses', modelId: 'gpt-6-luna' };
+
+test('ChatGPT subscription compatibility allows Native and Codex, and rejects AGY', () => {
+  assert.doesNotThrow(() => policy.assertKernelCompatibility('native', subscription));
+  assert.doesNotThrow(() => policy.assertKernelCompatibility('codex', subscription));
+  assert.throws(() => policy.assertKernelCompatibility('agy', subscription), /AGY/);
+});
+
+test('ChatGPT subscription Codex profile uses openai_chatgpt_plan, ACCESS_TOKEN, official URL and disables WebSocket', () => {
+  const profile = api.buildCliApiProfile('codex', subscription);
+  assert.equal(profile.settingsRelativePath, 'config.toml');
+  assert.equal(profile.modelProvider, 'openai_chatgpt_plan');
+  assert.equal(profile.authKind, 'chatgptSubscription');
+  assert.equal(profile.apiKeyEnvironmentName, 'ACCESS_TOKEN');
+  assert.deepEqual(profile.arguments, ['app-server', '--listen', 'stdio://']);
+  assert.match(profile.settingsContent, /model_provider = "openai_chatgpt_plan"/);
+  assert.match(profile.settingsContent, /\[model_providers\.openai_chatgpt_plan\]/);
+  assert.match(profile.settingsContent, /name = "ChatGPT plan"/);
+  assert.ok(profile.settingsContent.includes('base_url = "https://api.openai.com/v1"'));
+  assert.match(profile.settingsContent, /env_key = "ACCESS_TOKEN"/);
+  assert.match(profile.settingsContent, /wire_api = "responses"/);
+  assert.match(profile.settingsContent, /requires_openai_auth = false/);
+  assert.match(profile.settingsContent, /supports_websockets = false/);
+  assert.equal(profile.settingsContent.includes('OPENFICM_CODEX_API_KEY'), false);
+  assert.equal(profile.settingsContent.includes('[model_providers.openficm]'), false);
+  assert.equal(profile.settingsContent.includes('http_headers'), false);
+  for (const key of ['shell_tool', 'view_image', 'code_mode', 'code_mode_only', 'code_mode_host', 'tool_search', 'multi_agent_v2', 'plugins', 'hooks']) {
+    assert.ok(profile.settingsContent.includes(`${key} = false`));
+  }
+  assert.throws(() => api.buildCliSecretEnvironment(profile, 'FAKE_TOKEN'), /原生层直接注入/);
+
+  const apiKeyProfile = api.buildCliApiProfile('codex', gpt);
+  assert.equal(apiKeyProfile.modelProvider, 'openficm');
+  assert.equal(apiKeyProfile.authKind, 'apiKey');
+  assert.equal(apiKeyProfile.settingsContent.includes('supports_websockets'), false);
+});
+
+test('ChatGPT subscription Codex profile rejects non-official baseUrl and custom HTTP headers', () => {
+  for (const badUrl of ['https://relay.example.org/v1', 'https://api.openai.com/v1/', 'http://127.0.0.1:1234/v1']) {
+    assert.throws(() => api.buildCliApiProfile('codex', { ...subscription, baseUrl: badUrl }), /官方接口地址/);
+  }
+  assert.throws(
+    () => api.buildCliApiProfile('codex', { ...subscription, customHeaders: [{ key: 'X-Custom', value: '1' }] }),
+    /不支持自定义 HTTP 请求头/,
+  );
+  assert.throws(() => api.buildCliApiProfile('agy', subscription), /AGY/);
+});
