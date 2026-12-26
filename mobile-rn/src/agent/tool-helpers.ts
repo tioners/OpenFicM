@@ -113,6 +113,33 @@ export function buildWorldEntryListItems(
     });
 }
 
+const WRAPPED_REFERENCE_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ["`", "`"], ['"', '"'], ["'", "'"], ["“", "”"], ["‘", "’"], ["「", "」"], ["『", "』"],
+];
+
+/**
+ * 把模型传入的引用（ID 或标题/名称）整理成依次尝试的候选值：
+ * 先保留原样 trim，再逐层剥掉成对包裹的引号或反引号。
+ * 模型偶尔会输出 `"id"`、`“章节标题”` 这类带装饰的字符串，按原样查询会误报未找到。
+ */
+export function lookupReferenceCandidates(value: string): string[] {
+  const trimmed = value.trim();
+  if (!trimmed) return [];
+  const candidates = [trimmed];
+  let unwrapped = trimmed;
+  for (let depth = 0; depth < 3; depth += 1) {
+    const pair = WRAPPED_REFERENCE_PAIRS.find(([open, close]) =>
+      unwrapped.length >= open.length + close.length + 1
+      && unwrapped.startsWith(open)
+      && unwrapped.endsWith(close));
+    if (!pair) break;
+    unwrapped = unwrapped.slice(pair[0].length, unwrapped.length - pair[1].length).trim();
+    if (!unwrapped) break;
+    if (!candidates.includes(unwrapped)) candidates.push(unwrapped);
+  }
+  return candidates;
+}
+
 /**
  * 按 ID 或名称/标题解析本作品内的唯一条目：
  * 1) 先精确匹配 ID；

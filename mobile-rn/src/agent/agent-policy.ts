@@ -46,6 +46,28 @@ export function effectiveSkillsForAgent(
   return skills.filter((skill) => skill.enabled && (!allowedIds.size || allowedIds.has(skill.id)));
 }
 
+/** 技能引用的比较键：忽略首尾空白、大小写差异与连续空白。 */
+export function normalizeSkillReference(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/**
+ * 在给定技能列表中按 ID 或名称查找技能。
+ * 先精确匹配，再忽略大小写与空白差异匹配；模型复制技能名时常见的
+ * 多空格、换行或大小写变化不应导致 activate_skill 报「技能不在可用列表中」。
+ */
+export function findSkillByReference<T extends Pick<AgentSkill, "id" | "name">>(
+  skills: readonly T[],
+  reference: string,
+): T | null {
+  const trimmed = reference.trim();
+  if (!trimmed) return null;
+  const exact = skills.find((skill) => skill.id === trimmed || skill.name === trimmed);
+  if (exact) return exact;
+  const key = normalizeSkillReference(trimmed);
+  return skills.find((skill) => normalizeSkillReference(skill.id) === key || normalizeSkillReference(skill.name) === key) ?? null;
+}
+
 /**
  * 按委派分组策略筛选主智能体可委派的子智能体：
  * - "builtin"：仅暴露内置 6 个子智能体 + 用户自定义子智能体（内置全关闭时回退全部可用子智能体）；

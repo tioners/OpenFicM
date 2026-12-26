@@ -3,7 +3,6 @@ import type { AgentSkill } from "@/settings/config";
 import {
   createNoteCategory,
   deleteNoteCategory,
-  getNote,
   listNoteCategories,
   renameNoteCategory,
   updateNote,
@@ -23,6 +22,7 @@ import { getAgentSkills, saveAgentSkills } from "@/settings/config";
 import { fetchWebPage, runWebSearch } from "@/web/web-tools";
 
 import { formatPlanForDisplay, normalizePlanTodos, planProgress } from "./plan";
+import { resolveNoteCategoryReference, resolveNoteReference } from "./record-lookup";
 
 /**
  * 0.15 新增的工具：联网搜索、网页读取、会话计划、附件读取、角色关系、笔记分类、技能管理。
@@ -187,7 +187,7 @@ export const workspaceTools: AgentToolDefinition[] = [
     parameters: {
       type: "object",
       properties: {
-        category_id: { type: "string", description: "分类 ID" },
+        category_id: { type: "string", description: "分类 ID 或分类名称" },
         title: { type: "string", description: "新的分类名称" },
       },
       required: ["category_id", "title"],
@@ -199,7 +199,7 @@ export const workspaceTools: AgentToolDefinition[] = [
     description: "删除笔记分类，只在用户明确要求时调用；分类里的笔记不会被删除，只是变回未分类",
     parameters: {
       type: "object",
-      properties: { category_id: { type: "string", description: "分类 ID" } },
+      properties: { category_id: { type: "string", description: "分类 ID 或分类名称" } },
       required: ["category_id"],
       additionalProperties: false,
     },
@@ -210,8 +210,8 @@ export const workspaceTools: AgentToolDefinition[] = [
     parameters: {
       type: "object",
       properties: {
-        note_id: { type: "string", description: "笔记 ID" },
-        category_id: { type: "string", description: "分类 ID，或 none" },
+        note_id: { type: "string", description: "笔记 ID 或笔记标题" },
+        category_id: { type: "string", description: "分类 ID 或分类名称，或 none" },
       },
       required: ["note_id", "category_id"],
       additionalProperties: false,
@@ -495,9 +495,7 @@ export async function executeWorkspaceTool(
     return { success: true, category_id: category.id, title: category.title };
   }
   if (name === "edit_note_category" || name === "delete_note_category") {
-    const categoryId = requiredString(args, "category_id");
-    const owned = (await listNoteCategories(projectId)).find((category) => category.id === categoryId);
-    if (!owned) throw new Error("未找到笔记分类");
+    const owned = await resolveNoteCategoryReference(projectId, requiredString(args, "category_id"));
     if (name === "edit_note_category") {
       const renamed = await renameNoteCategory(owned.id, requiredString(args, "title"));
       return { success: true, category_id: renamed.id, title: renamed.title };
@@ -506,10 +504,12 @@ export async function executeWorkspaceTool(
     return { success: true, category_id: owned.id, title: owned.title, released_notes: releasedNotes };
   }
   if (name === "set_note_category") {
-    const note = await getNote(requiredString(args, "note_id"));
-    if (!note || note.projectId !== projectId) throw new Error("未找到笔记");
+    const note = await resolveNoteReference(projectId, requiredString(args, "note_id"));
     const requested = requiredString(args, "category_id");
-    const updated = await updateNote({ id: note.id, categoryId: requested.toLowerCase() === "none" ? null : requested });
+    const categoryId = requested.toLowerCase() === "none"
+      ? null
+      : (await resolveNoteCategoryReference(projectId, requested)).id;
+    const updated = await updateNote({ id: note.id, categoryId });
     return { success: true, note_id: updated.id, title: updated.title, category_id: updated.categoryId };
   }
 

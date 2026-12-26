@@ -71,6 +71,7 @@ import {
 import {
   effectiveSkillsForAgent,
   filterDelegatesByPreset,
+  findSkillByReference,
   parseSubagentPreset,
   type SubagentPreset,
 } from "./agent-policy";
@@ -869,9 +870,19 @@ async function runAgentLoop(input: LoopInput): Promise<LoopResult> {
           eventDetail = response.cancelled ? "用户跳过了本次问题" : `已回答 ${response.answers.length} 个问题`;
         } else if (call.name === "activate_skill") {
           const requested = requiredArgument(call.arguments, "skill_name");
-          const skill = enabledSkillsForAgent(input.catalog, input.agent)
-            .find((item) => item.id === requested || item.name === requested);
-          if (!skill) throw new Error(`技能不在 ${input.agent.name} 的可用列表中: ${requested}`);
+          const availableSkills = enabledSkillsForAgent(input.catalog, input.agent);
+          const skill = findSkillByReference(availableSkills, requested);
+          if (!skill) {
+            const known = findSkillByReference(input.catalog.skills, requested);
+            if (known && !known.enabled) {
+              throw new Error(`技能“${known.name}”尚未启用，请让用户先在“设置 → 技能”里启用后再试`);
+            }
+            if (known) {
+              throw new Error(`技能“${known.name}”不在 ${input.agent.name} 当前可用的技能范围内`);
+            }
+            const listed = availableSkills.slice(0, 30).map((item) => `${item.name}（${item.id}）`).join("、");
+            throw new Error(`技能不在 ${input.agent.name} 的可用列表中: ${requested}${listed ? `。可用技能：${listed}` : "。当前没有可用技能"}`);
+          }
           if (crossTurnMemory.preActivatedSkillIds.has(skill.id)) {
             result = {
               skill_id: skill.id,

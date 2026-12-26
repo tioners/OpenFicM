@@ -9,6 +9,7 @@ import { classifyTransientModelError } from "@/llm/transient-errors";
 import type { AgentToolDefinition } from "@/llm/types";
 import { getAgentDefinitions, getAgentRules, getAgentSkills, getToolPermissions } from "@/settings/config";
 import type { AgentClarificationQuestion, AgentRunTrace, AgentTraceEvent } from "@/types";
+import { findSkillByReference } from "../agent-policy";
 import { buildAgyProcessArguments, classifyAgyResult, createAgyLineDecoder } from "../agy/protocol";
 import { buildCliApiProfile, buildCliSecretEnvironment } from "./api-profile";
 import { assertKernelAvailable, type CliKernel } from "./kernel-policy";
@@ -159,8 +160,14 @@ export async function runCliAgent(input: Input): Promise<AgentRunResult> {
         let result: Record<string, unknown>;
         if (name === "activate_skill") {
           const requested = text(args.skill_name).trim();
-          const skill = enabledSkills.find(item => item.id === requested || item.name === requested);
-          if (!skill) throw new Error("技能不在当前创作助手的已启用列表中");
+          const skill = findSkillByReference(enabledSkills, requested);
+          if (!skill) {
+            const known = findSkillByReference(skills, requested);
+            if (known && !known.enabled) throw new Error(`技能“${known.name}”尚未启用，不在当前创作助手的已启用列表中`);
+            if (known) throw new Error(`技能“${known.name}”不在当前创作助手的已启用列表中（当前智能体未分配该技能）`);
+            const listed = enabledSkills.slice(0, 30).map((item) => `${item.name}（${item.id}）`).join("、");
+            throw new Error(`技能不在当前创作助手的已启用列表中: ${requested}${listed ? `。可用技能：${listed}` : ""}`);
+          }
           result = { skill_id: skill.id, skill_name: skill.name, instructions: skill.instructions };
           update(eventId, { title: `已激活技能：${skill.name}`, detail: skill.description });
         } else if (name === "ask_user") {
