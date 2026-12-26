@@ -18,13 +18,22 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Fixed CLI bundles: API 29+ loads through the system linker; no writable-file execve or package install. */
-class HarnessModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
+class HarnessModule(
+  private val context: ReactApplicationContext,
+  private val credentialStore: ChatGptCredentialStore,
+) : ReactContextBaseJavaModule(context) {
   override fun getName() = "OpenFicMHarness"
   private val io = Executors.newCachedThreadPool()
   private val sessions = ConcurrentHashMap<String, Session>()
   private val lock = Any()
   private var starting = false
   private var maintaining = false
+  private val signOutListener: (String) -> Unit = { ref -> stopSessionsForCredential(ref) }
+
+  init {
+    credentialStore.addSignOutListener(signOutListener)
+  }
+
   private fun emitRuntime(kernel: String, stage: String, percent: Int, message: String) {
     if (!context.hasActiveReactInstance()) return
     val event = Arguments.createMap()
@@ -36,7 +45,14 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
   private class SetupError(message: String) : IllegalArgumentException(message)
   private val root get() = File(context.filesDir, "harness").canonicalFile
 
-  private inner class Session(val id: String, val process: Process, val mcp: HarnessMcpServer, val secrets: List<String>, val processGroup: Int) {
+  private inner class Session(
+    val id: String,
+    val process: Process,
+    val mcp: HarnessMcpServer,
+    val secrets: List<String>,
+    val processGroup: Int,
+    val credentialRef: String?,
+  ) {
     val closed = AtomicBoolean(false)
     val stdin = process.outputStream.bufferedWriter(Charsets.UTF_8)
     fun redact(text: String): String = secrets.fold(text) { value, key -> if (key.isNotEmpty()) value.replace(key, "[redacted]") else value }
@@ -50,6 +66,10 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
       try { stdin.close() } catch (_: Exception) {}
       sessions.remove(id, this)
     }
+  }
+
+  fun stopSessionsForCredential(ref: String) {
+    sessions.values.filter { it.credentialRef == ref }.forEach { it.close() }
   }
 
   private fun executable(kernel: String): File {
@@ -76,6 +96,42 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
     env["TERMUX_EXEC__PROC_SELF_EXE"] = binary.absolutePath
   }
 
+  /**
+   * 订阅模式下若用户选择了不在 rust-v0.172.0 静态模型目录中的新模型，
+   * 动态克隆一条 direct MCP + use_responses_lite=true 的目录项，避免回退默认元数据导致工具未走 additional_tools。
+   */
+  private fun ensureSubscriptionModelInCatalog(rawCatalog: String, modelId: String): String {
+    if (modelId.isBlank() || modelId.length > 200 || modelId.any { it.code < 32 || it.code == 127 }) return rawCatalog
+    val rootObject = JSONObject(rawCatalog)
+    val models = rootObject.getJSONArray("models")
+    for (i in 0 until models.length()) {
+      if (models.getJSONObject(i).optString("slug") == modelId) return rawCatalog
+    }
+    var template: JSONObject? = null
+    for (i in 0 until models.length()) {
+      val candidate = models.getJSONObject(i)
+      if (candidate.optBoolean("use_responses_lite", false)) {
+        template = candidate
+        if (candidate.optString("slug") == "gpt-6-luna") break
+      }
+    }
+    val base = template ?: return rawCatalog
+    val entry = JSONObject(base.toString())
+      .put("slug", modelId)
+      .put("display_name", modelId)
+      .put("tool_mode", "direct")
+      .put("supports_search_tool", false)
+      .put("apply_patch_tool_type", JSONObject.NULL)
+      .put("multi_agent_version", JSONObject.NULL)
+      .put("multi_agent_tools_in_code_mode", false)
+      .put("use_responses_lite", true)
+      .put("prefer_websockets", false)
+      .put("default_service_tier", JSONObject.NULL)
+      .put("service_tiers", JSONArray())
+      .put("additional_speed_tiers", JSONArray())
+    models.put(entry)
+    return rootObject.toString()
+  }
 
   private fun emit(id: String, type: String, values: Map<String, Any?> = emptyMap()) {
     if (!context.hasActiveReactInstance()) return
@@ -222,7 +278,34 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
           }
         }
         owned.writeText(JSONArray(names.toList()).toString())
-        val key = data.getString("apiKey"); require(key.isNotBlank() && key == key.trim() && key.length <= 4096 && !key.any { it.code < 32 || it.code == 127 }) { "Invalid key" }
+
+        val authMap = options.getMap("auth") ?: throw SetupError("CLI 启动参数缺少认证配置")
+        val authKind = authMap.getString("kind") ?: throw SetupError("CLI 认证类型无效")
+        val credentialSecret: String
+        val apiKeyBaseUrl: String
+        val credentialRef: String?
+        val credentialLease: ChatGptAccessTokenLease?
+        when (authKind) {
+          "apiKey" -> {
+            val key = authMap.getString("apiKey") ?: ""
+            require(key.isNotBlank() && key == key.trim() && key.length <= 4096 && !key.any { it.code < 32 || it.code == 127 }) { "Invalid key" }
+            credentialSecret = key
+            apiKeyBaseUrl = authMap.getString("baseUrl") ?: ""
+            credentialRef = null
+            credentialLease = null
+          }
+          "chatgptSubscription" -> {
+            if (kernel != "codex") throw SetupError("ChatGPT 订阅不支持 ${kernel.uppercase()} 内核")
+            val ref = authMap.getString("ref") ?: throw SetupError("缺少 ChatGPT 订阅账号标识")
+            val lease = credentialStore.acquireAccessToken(ref)
+            credentialSecret = lease.accessToken
+            apiKeyBaseUrl = credentialStore.resource
+            credentialRef = lease.ref
+            credentialLease = lease
+          }
+          else -> throw SetupError("未知的 CLI 认证类型：$authKind")
+        }
+
         val argsJson = data.getJSONArray("arguments")
         val args = (0 until argsJson.length()).map { argsJson.getString(it) }
         if (kernel == "codex") require(args == listOf("app-server", "--listen", "stdio://"))
@@ -234,7 +317,7 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
         val token = java.util.UUID.randomUUID().toString() + java.util.UUID.randomUUID().toString()
         val tools = data.getJSONArray("tools"); require(tools.length() <= 100)
         mcp = HarnessMcpServer(token, tools) { callId, name, arguments -> emit(id, "tool", mapOf("callId" to callId, "name" to name, "argumentsJson" to arguments.toString())) }
-        val settings = data.getString("settingsContent"); require(settings.length <= 262_144 && !settings.contains(key))
+        val settings = data.getString("settingsContent"); require(settings.length <= 262_144 && !settings.contains(credentialSecret))
         if (kernel == "agy") {
           val agySettings = JSONObject(settings)
           require(agySettings.optString("modelProvider") == "gemini")
@@ -252,8 +335,14 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
           val bridge = "\n[mcp_servers.openficm]\nurl = ${JSONObject.quote(mcp.url)}\nbearer_token_env_var = \"OPENFICM_TOOL_BRIDGE_TOKEN\"\ndefault_tools_approval_mode = \"auto\"\n"
           // Model metadata can force Code Mode despite feature=false. Ship the
           // reviewed public catalog with direct MCP exposure and no native patch tool.
-          val catalog = try { context.assets.open("harness/codex-model-catalog.json").bufferedReader().use { it.readText() } }
+          val rawCatalog = try { context.assets.open("harness/codex-model-catalog.json").bufferedReader().use { it.readText() } }
             catch (_: Exception) { throw SetupError("Codex 缺少手机作品工具目录，请更新 OpenFicM APK") }
+          val requestedModelId = if (options.hasKey("modelId") && !options.isNull("modelId")) options.getString("modelId")?.trim().orEmpty() else ""
+          val catalog = if (authKind == "chatgptSubscription" && requestedModelId.isNotEmpty()) {
+            ensureSubscriptionModelInCatalog(rawCatalog, requestedModelId)
+          } else {
+            rawCatalog
+          }
           val catalogPath = "model-catalog.json"
           writeInside(home, catalogPath, catalog)
           val modelConfig = "model_catalog_json = ${JSONObject.quote(File(home, catalogPath).absolutePath)}\n"
@@ -275,8 +364,15 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
           env["http_proxy"] = proxyUrl; env["https_proxy"] = proxyUrl
           env["NO_PROXY"] = "127.0.0.1,localhost"; env["no_proxy"] = "127.0.0.1,localhost"
         }
-        if (kernel == "agy") { env["GEMINI_API_KEY"] = key; env["GOOGLE_GEMINI_BASE_URL"] = data.getString("baseUrl") }
-        else env["OPENFICM_CODEX_API_KEY"] = key
+        when {
+          kernel == "agy" -> {
+            require(apiKeyBaseUrl.isNotBlank()) { "Invalid baseUrl" }
+            env["GEMINI_API_KEY"] = credentialSecret
+            env["GOOGLE_GEMINI_BASE_URL"] = apiKeyBaseUrl
+          }
+          authKind == "chatgptSubscription" -> env["ACCESS_TOKEN"] = credentialSecret
+          else -> env["OPENFICM_CODEX_API_KEY"] = credentialSecret
+        }
         mcp.start(); process = builder.start()
         // 精确读取启动器第一行，不用 BufferedReader，避免预取并丢失 CLI 的 stderr。
         val header = java.io.ByteArrayOutputStream()
@@ -284,7 +380,11 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
         val fields = header.toString("US-ASCII").split(':')
         require(fields.size == 3 && fields[0] == "OPENFICM_RUN_GROUP" && fields[1] == launcherToken)
         val group = fields[2].toInt(); require(group > 0)
-        val session = Session(id, process, mcp, listOf(key, token), group); sessions[id] = session
+        val session = Session(id, process, mcp, listOf(credentialSecret, token), group, credentialRef); sessions[id] = session
+        if (credentialRef != null && credentialLease != null && !credentialStore.isLeaseValid(credentialRef, credentialLease.generation)) {
+          session.close()
+          throw ChatGptSubscriptionException("CHATGPT_AUTH_REQUIRED", "ChatGPT 已退出登录，本次创作任务已停止。")
+        }
         fun pump(stream: InputStream, type: String): Thread = Thread({
           try { stream.reader(Charsets.UTF_8).use { reader ->
             val buffer = CharArray(8192); val pending = StringBuilder(); var n = reader.read(buffer)
@@ -308,6 +408,10 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
         io.execute { val exit = try { session.process.waitFor() } catch (_: Exception) { -1 }; stdout.join(2000); stderr.join(2000); emit(id, "exit", mapOf("code" to exit)); session.close() }
         val result = Arguments.createMap(); result.putString("runId", id); result.putString("cwd", workspace.absolutePath)
         promise.resolve(result)
+      } catch (e: ChatGptSubscriptionException) {
+        try { mcp?.close() } catch (_: Exception) {}
+        process?.destroy(); if (process?.isAlive == true) process.destroyForcibly()
+        promise.reject(e.code, e.message)
       } catch (e: Exception) {
         try { mcp?.close() } catch (_: Exception) {}
         process?.destroy(); if (process?.isAlive == true) process.destroyForcibly()
@@ -330,5 +434,11 @@ class HarnessModule(private val context: ReactApplicationContext) : ReactContext
   @ReactMethod fun stop(runId: String, promise: Promise) {
     io.execute { sessions[runId]?.close(); promise.resolve(null) }
   }
-  override fun invalidate() { runtimeInstaller.cancel(); sessions.values.toList().forEach { it.close() }; io.shutdownNow(); super.invalidate() }
+  override fun invalidate() {
+    credentialStore.removeSignOutListener(signOutListener)
+    runtimeInstaller.cancel()
+    sessions.values.toList().forEach { it.close() }
+    io.shutdownNow()
+    super.invalidate()
+  }
 }

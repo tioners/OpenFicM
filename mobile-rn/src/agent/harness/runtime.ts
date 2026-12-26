@@ -282,7 +282,21 @@ export async function runCliAgent(input: Input): Promise<AgentRunResult> {
     });
     const argv = input.kernel === "agy" ? buildAgyProcessArguments({ model: input.selection.model.modelId, conversationId: savedConversation || undefined }) : profile.arguments;
     cancelled(input.signal);
-    const native = await startHarness({ runId, kernel: input.kernel, scope, arguments: argv, settingsContent: profile.settingsContent, apiKey: launchEnvironment[profile.apiKeyEnvironmentName], baseUrl: profile.publicEnvironment.GOOGLE_GEMINI_BASE_URL || input.selection.provider.baseUrl, files, tools: tools.map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.parameters })) });
+    const native = await startHarness({
+      runId,
+      kernel: input.kernel,
+      scope,
+      arguments: argv,
+      settingsContent: profile.settingsContent,
+      auth: {
+        kind: "apiKey",
+        apiKey: launchEnvironment[profile.apiKeyEnvironmentName],
+        baseUrl: profile.publicEnvironment.GOOGLE_GEMINI_BASE_URL || input.selection.provider.baseUrl,
+      },
+      modelId: input.selection.model.modelId,
+      files,
+      tools: tools.map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.parameters })),
+    });
     started = true;
     cancelled(input.signal);
     timer = setTimeout(() => fail(new Error("CLI 创作任务超时，已停止本次运行；未自动重发模型请求")), Math.max(retry.requestTimeoutMs, 300_000));

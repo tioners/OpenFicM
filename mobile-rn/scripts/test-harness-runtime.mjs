@@ -65,6 +65,9 @@ test('AGY MCP tool definitions contain each name only once',async()=>{
 test('Codex initializes real app-server sequence and handles early completion',async()=>{
  const f=fixture('codex');const result=await runCliAgent(input('codex'));
  assert.equal(result.content,'创作完成');assert.deepEqual(f.writes.filter(x=>x.method).map(x=>x.method),['initialize','initialized','thread/start','turn/start']);assert.equal(f.stops.length,1);assert.ok([...f.settings.values()].includes('thread-1'));assert.equal(f.start.arguments[0],'app-server');
+ assert.deepEqual(f.start.auth,{kind:'apiKey',apiKey:'FAKE_TEST_KEY_NOT_A_CREDENTIAL',baseUrl:'https://anyrouter.top/v1'});
+ assert.equal(f.start.modelId,'gpt-6.1-sol');
+ assert.equal('apiKey' in f.start,false);
 });
 test('missing Android runtime fails before spawning and does not fall back',async()=>{
  const f=fixture();f.statuses.agy.available=false;f.statuses.agy.reason='not installed';

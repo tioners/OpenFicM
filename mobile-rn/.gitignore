@@ -47,6 +47,7 @@ yarn-error.*
 # Private CLI runtime staging; do not commit or redistribute downloaded binaries.
 /android/app/src/main/jniLibs/arm64-v8a/libopenficm_agy.so
 /android/app/src/main/jniLibs/arm64-v8a/libopenficm_codex.so
-/android/app/src/main/assets/harness/
+/android/app/src/main/assets/harness/*
+!/android/app/src/main/assets/harness/codex-model-catalog.json
 
 /android/app/src/main/jniLibs/arm64-v8a/libopenficm_launcher.so

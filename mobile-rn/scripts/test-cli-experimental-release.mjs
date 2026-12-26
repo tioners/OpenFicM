@@ -40,11 +40,20 @@ test('release notes exist for the formal version', () => {
   assert.doesNotMatch(notes, /anyrouter/i);
 });
 
-test('Codex license and notice are preserved in the APK assets', () => {
+test('Codex license, notice and sanitized mobile model catalog are preserved in the APK assets', () => {
   for (const file of ['Codex-LICENSE.txt', 'Codex-NOTICE.txt']) {
     const license = read('../android/harness/licenses/' + file);
     assert.ok(license.length > 100);
     assert.equal(read('../android/app/src/main/assets/licenses/' + file), license);
+  }
+  const catalog = JSON.parse(read('../android/app/src/main/assets/harness/codex-model-catalog.json'));
+  assert.ok(Array.isArray(catalog.models) && catalog.models.length >= 10);
+  for (const model of catalog.models) {
+    assert.equal(model.tool_mode, 'direct');
+    assert.equal(model.supports_search_tool, false);
+    assert.equal(model.apply_patch_tool_type, null);
+    assert.equal(model.multi_agent_version, null);
+    assert.equal(model.multi_agent_tools_in_code_mode, false);
   }
 });
 

@@ -6,7 +6,6 @@ import android.content.res.Configuration
 import com.facebook.react.PackageList
 import com.facebook.react.ReactApplication
 import com.facebook.react.ReactNativeApplicationEntryPoint.loadReactNative
-import com.facebook.react.ReactPackage
 import com.facebook.react.ReactHost
 import com.facebook.react.common.ReleaseLevel
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint
@@ -16,6 +15,10 @@ import expo.modules.ExpoReactHostFactory
 
 class MainApplication : Application(), ReactApplication {
 
+  private val chatGptCredentialStore by lazy {
+    ChatGptCredentialStore(applicationContext)
+  }
+
   override val reactHost: ReactHost by lazy {
     ExpoReactHostFactory.getDefaultReactHost(
       context = applicationContext,
@@ -23,8 +26,8 @@ class MainApplication : Application(), ReactApplication {
         PackageList(this).packages.apply {
           // Packages that cannot be autolinked yet can be added manually here, for example:
           // add(MyReactNativePackage())
-          add(OpenFicMPackage())
-          add(HarnessPackage())
+          add(OpenFicMPackage(chatGptCredentialStore))
+          add(HarnessPackage(chatGptCredentialStore))
         }
     )
   }
