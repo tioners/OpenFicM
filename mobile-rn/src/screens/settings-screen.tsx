@@ -6,7 +6,7 @@ import { useFocusEffect } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useNavigation } from "@react-navigation/native";
 import { useCallback, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, BackHandler, FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, BackHandler, FlatList, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { Button, ErrorNotice, Field, Header, Screen, SheetBackdrop } from "@/components/ui";
 import {
@@ -22,6 +22,7 @@ import {
   setSetting,
 } from "@/data/repositories";
 import { formatHeaderLines, parseHeaderLines, type HttpHeader } from "@/llm/custom-headers";
+import { chatGptSubscription, listChatGptModels, signInChatGpt } from "@/llm/chatgpt-subscription";
 import { fetchProviderModels, type RemoteModel } from "@/llm/model-catalog";
 import { DEFAULT_MAX_OUTPUT_TOKENS, MAX_CONFIGURED_OUTPUT_TOKENS } from "@/llm/limits";
 import type { RootStackParamList } from "@/navigation/types";
@@ -33,6 +34,7 @@ import { themedStyles } from "@/themed-styles";
 import type { Model, OpenAiApiMode, Provider, ProviderType } from "@/types";
 
 const providerDefaults: Record<ProviderType, { name: string; url: string }> = {
+  chatgpt_subscription: { name: "ChatGPT 订阅", url: "https://api.openai.com/v1" },
   "openai-compatible": { name: "OpenAI Compatible", url: "https://api.openai.com/v1" },
   "google-genai": { name: "Google Gemini", url: "https://generativelanguage.googleapis.com/v1beta" },
   anthropic: { name: "Anthropic", url: "https://api.anthropic.com/v1" },
@@ -107,12 +109,17 @@ export function SettingsScreen() {
   const [kernelChoices, setKernelChoices] = useState<Record<string, AssistantKernel>>({});
   const [activeCategory, setActiveCategory] = useState<SettingsCategory | null>(null);
 
+  const [chatGptSessions, setChatGptSessions] = useState<Record<string, boolean>>({});
+
   const load = useCallback(async () => {
     setError(null);
     try {
       const [nextProviders, nextModels, selected] = await Promise.all([listProviders(), listModels(), getSetting("activeModelId")]);
       setProviders(nextProviders);
       setModels(nextModels);
+      const sessions = await Promise.all(nextProviders.filter(({ type }) => type === "chatgpt_subscription")
+        .map(async ({ id }) => [id, await chatGptSubscription().isSignedIn(id).catch(() => false)] as const));
+      setChatGptSessions(Object.fromEntries(sessions));
       const choices = await Promise.all(nextModels.map(async model => [model.id, await getModelAssistantKernel(model.id)] as const));
       setKernelChoices(Object.fromEntries(choices));
       const validSelected = selected && nextModels.some((model) => model.id === selected) ? selected : null;
@@ -169,6 +176,36 @@ export function SettingsScreen() {
     } finally { setSaving(false); }
   };
 
+  const [chatGptSigningIn, setChatGptSigningIn] = useState(false);
+
+  const connectChatGpt = async (existing?: Provider) => {
+    setChatGptSigningIn(true);
+    setError(null);
+    try {
+      const account = await signInChatGpt(existing?.id ?? null);
+      const provider = await saveProvider({
+        id: account.ref,
+        name: account.email ? `ChatGPT 订阅 · ${account.email}` : "ChatGPT 订阅",
+        type: "chatgpt_subscription",
+        baseUrl: "https://api.openai.com/v1",
+        apiKey: "",
+      });
+      setSelectedProviderId(provider.id);
+      refreshData();
+      await fetchRemoteModels(provider);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setChatGptSigningIn(false);
+    }
+  };
+
+  const disconnectChatGpt = async (provider: Provider) => {
+    const revoked = await chatGptSubscription().signOut(provider.id);
+    setChatGptSessions((current) => ({ ...current, [provider.id]: false }));
+    if (!revoked) setError("已在此设备退出。未确认远程撤销，可在 ChatGPT 设置中断开应用。");
+  };
+
   const addModel = async () => {
     if (!selectedProviderId || !modelName.trim() || !modelId.trim()) return;
     const parsedTemperature = Number(temperature);
@@ -206,6 +243,9 @@ export function SettingsScreen() {
   };
 
   const removeProvider = async (provider: Provider) => {
+    if (provider.type === "chatgpt_subscription") {
+      try { await disconnectChatGpt(provider); } catch (error) { setError(String(error)); return; }
+    }
     try {
       await deleteProvider(provider);
       refreshData();
@@ -229,7 +269,9 @@ export function SettingsScreen() {
     setError(null);
     try {
       const key = await getProviderApiKey(provider);
-      const fetched = await fetchProviderModels(provider, key);
+      const fetched = provider.type === "chatgpt_subscription"
+        ? await listChatGptModels(provider.id)
+        : await fetchProviderModels(provider, key);
       if (!fetched.length) throw new Error("供应商没有返回可用于生成内容的模型");
       setRemoteModels(fetched);
       setModelFilter("");
@@ -479,13 +521,30 @@ export function SettingsScreen() {
         <Button label="保存供应商" onPress={() => void addProvider()} disabled={!providerName.trim() || !baseUrl.trim() || !apiKey.trim()} loading={saving} />
       </View>
 
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>ChatGPT 订阅</Text>
+        <Text style={styles.sectionHint}>使用 ChatGPT 套餐处理符合条件的创作请求，仅支持原版（Native）内核。所需的章节和设定会发送给 OpenAI。</Text>
+        <View style={styles.subscriptionActions}>
+          <Button label="通过 ChatGPT 登录" size="small" disabled={chatGptSigningIn} onPress={() => void connectChatGpt()} />
+          {chatGptSigningIn ? (
+            <Button label="取消授权" size="small" variant="secondary" onPress={() => chatGptSubscription().cancelSignIn()} />
+          ) : (
+            <Button label="查看用量" size="small" variant="secondary" onPress={() => {
+              void Linking.openURL("https://chatgpt.com/settings/usage").catch((error) => setError(String(error)));
+            }} />
+          )}
+        </View>
+      </View>
+
       {providers.map((provider) => (
         <View key={provider.id} style={styles.providerBlock}>
           <View style={styles.providerHeader}>
             <View style={styles.providerInfo}>
               <Text style={styles.providerName}>{provider.name}</Text>
               <Text style={styles.providerUrl} numberOfLines={1}>
-                {provider.baseUrl}
+                {provider.type === "chatgpt_subscription"
+                  ? chatGptSessions[provider.id] ? "已登录" : "需要登录"
+                  : provider.baseUrl}
                 {provider.type === "openai-compatible"
                   ? ` · ${provider.apiMode === "responses" ? "Responses API" : "Chat Completions"}`
                   : ""}
@@ -504,9 +563,11 @@ export function SettingsScreen() {
                   : <Ionicons name="cloud-download-outline" size={18} color={colors.primary} />}
                 <Text style={styles.fetchButtonText}>获取模型</Text>
               </Pressable>
-              <Pressable accessibilityLabel="编辑供应商" onPress={() => void openProviderEdit(provider)} style={styles.iconButton}>
-                <Ionicons name="create-outline" size={20} color={colors.text} />
-              </Pressable>
+              {provider.type !== "chatgpt_subscription" ? (
+                <Pressable accessibilityLabel="编辑供应商" onPress={() => void openProviderEdit(provider)} style={styles.iconButton}>
+                  <Ionicons name="create-outline" size={20} color={colors.text} />
+                </Pressable>
+              ) : null}
               <Pressable accessibilityLabel="删除供应商" onPress={() => {
                 Alert.alert("删除供应商", `删除 ${provider.name} 及其全部模型？`, [
                   { text: "取消", style: "cancel" },
@@ -515,6 +576,12 @@ export function SettingsScreen() {
               }} style={styles.iconButton}><Ionicons name="trash-outline" size={20} color={colors.danger} /></Pressable>
             </View>
           </View>
+          {provider.type === "chatgpt_subscription" ? (
+            <View style={styles.providerSecondaryActions}>
+              <Button label="重新授权" size="small" variant="secondary" disabled={chatGptSigningIn} onPress={() => void connectChatGpt(provider)} />
+              <Button label="退出登录" size="small" variant="secondary" onPress={() => void disconnectChatGpt(provider).catch((error) => setError(String(error)))} />
+            </View>
+          ) : null}
           {(modelsByProvider.get(provider.id) ?? []).map((model) => (
             <View key={model.id} style={styles.modelRow}>
               <Pressable accessibilityLabel={`把 ${model.name} 设为默认模型`} onPress={() => void selectModel(model)} style={styles.modelSelect}>
@@ -633,7 +700,7 @@ export function SettingsScreen() {
               <View style={styles.providerInfo}>
                 <Text style={styles.sectionTitle}>编辑供应商</Text>
                 <Text style={styles.providerUrl}>
-                  {editingProvider?.type === "openai-compatible" ? "OpenAI 兼容" : editingProvider?.type === "google-genai" ? "Google Gemini" : "Anthropic"}；类型不可改，需要别的类型请新建供应商。
+                  {editingProvider?.type === "openai-compatible" ? "OpenAI 兼容" : editingProvider?.type === "google-genai" ? "Google Gemini" : editingProvider?.type === "anthropic" ? "Anthropic" : "ChatGPT 订阅"}；类型不可改，需要别的类型请新建供应商。
                 </Text>
               </View>
               <Pressable accessibilityLabel="关闭编辑供应商" onPress={() => setEditingProvider(null)} style={styles.iconButton}>
@@ -715,6 +782,7 @@ const styles = themedStyles((colors) => StyleSheet.create({
   section: { padding: spacing.lg, gap: spacing.md, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   errorWrap: { paddingHorizontal: spacing.lg, paddingTop: spacing.md },
   sectionTitle: { color: colors.text, fontSize: 18, fontWeight: "700" },
+  sectionHint: { color: colors.textMuted, fontSize: 12, lineHeight: 18 },
   segmented: { flexDirection: "row", padding: 3, borderRadius: radius.md, backgroundColor: colors.surfaceMuted },
   segment: { flex: 1, minHeight: 38, alignItems: "center", justifyContent: "center", borderRadius: radius.sm },
   segmentActive: { backgroundColor: colors.surface },
@@ -722,7 +790,9 @@ const styles = themedStyles((colors) => StyleSheet.create({
   segmentTextActive: { color: colors.primary },
   providerBlock: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   providerHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  providerActions: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
+  providerActions: { flexDirection: "row", alignItems: "center", gap: spacing.xs, flexShrink: 0 },
+  providerSecondaryActions: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: spacing.sm },
+  subscriptionActions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.sm },
   providerInfo: { flex: 1, minWidth: 0, marginRight: spacing.sm },
   providerName: { color: colors.text, fontSize: 16, fontWeight: "700" },
   providerUrl: { color: colors.textMuted, fontSize: 12, marginTop: 3 },

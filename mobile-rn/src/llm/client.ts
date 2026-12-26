@@ -5,7 +5,8 @@ import { getProviderCustomHeaders, getSetting } from "@/data/repositories";
 
 import type { AgentMessage, AgentToolCall, AgentToolDefinition, ModelTurn } from "./types";
 import { MAX_CONFIGURED_OUTPUT_TOKENS, normalizeMaxOutputTokens } from "./limits";
-import { buildResponsesRequestBody, parseResponsesTurn } from "./responses-api";
+import { streamChatGpt } from "./chatgpt-subscription";
+import { buildResponsesRequestBody, parseResponsesTurn, responsesInputItems } from "./responses-api";
 import { geminiContents, parseGeminiParts } from "./gemini-history";
 import { anthropicMessages } from "./anthropic-history";
 import { openAiExtraContent } from "./tool-metadata";
@@ -426,7 +427,23 @@ async function callOpenAiResponses(
   const instructions = messages.filter((message) => message.role === "system")
     .map((message) => message.content)
     .join("\n\n");
-  const data = await requestJson(`${normalizeBaseUrl(selection.provider.baseUrl)}/responses`, {
+  const subscription = selection.provider.type === "chatgpt_subscription";
+  const input = subscription ? responsesInputItems(messages) : [];
+  if (subscription && tools.length) {
+    input.unshift({
+      type: "additional_tools",
+      role: "developer",
+      tools: tools.map(({ name, description, parameters }) => ({ type: "function", name, description, parameters })),
+    });
+  }
+  const data = subscription
+    ? await streamChatGpt(selection.provider.id, {
+      model: selection.model.modelId,
+      input,
+      ...(instructions.trim() ? { instructions } : {}),
+      include: ["reasoning.encrypted_content"],
+    }, options?.signal, options?.onTextDelta)
+    : await requestJson(`${normalizeBaseUrl(selection.provider.baseUrl)}/responses`, {
     method: "POST",
     headers: await requestHeadersFor(selection.provider, {
       "Content-Type": "application/json",
@@ -651,6 +668,7 @@ async function callAnthropic(
 }
 
 export interface ModelCallOptions {
+  onTextDelta?: (delta: string) => void;
   /** 保证本次请求至少有这么多输出 Token。用于结构上必须长输出的步骤（例如文风汇总），不会低于用户自己配置的上限。 */
   minOutputTokens?: number;
   /** 外部取消信号：中止时立刻打断在途请求，并以"已取消"结束，不重试。 */
@@ -671,6 +689,7 @@ export async function callModel(
   tools: AgentToolDefinition[],
   options?: ModelCallOptions,
 ): Promise<ModelTurn> {
+  if (selection.provider.type === "chatgpt_subscription") return callOpenAiResponses(selection, messages, tools, options);
   const settings = await getConnectionRetrySettings();
   const resolved: ModelCallOptions = { ...options, stream: options?.stream ?? settings.streamResponses };
   if (selection.provider.type === "google-genai") return callGemini(selection, messages, tools, resolved);

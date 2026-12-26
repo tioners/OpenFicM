@@ -617,6 +617,7 @@ export async function listProviders(): Promise<Provider[]> {
 }
 
 function normalizeApiMode(type: ProviderType, value: OpenAiApiMode | undefined): OpenAiApiMode {
+  if (type === "chatgpt_subscription") return "responses";
   if (type !== "openai-compatible") return "chat-completions";
   return value === "responses" ? "responses" : "chat-completions";
 }
@@ -635,18 +636,19 @@ export async function saveProvider(input: {
   const db = await getDatabase();
   const id = input.id ?? createId();
   const name = requiredText(input.name, "供应商名称");
-  const baseUrl = normalizeBaseUrl(input.baseUrl);
+  const subscription = input.type === "chatgpt_subscription";
+  const baseUrl = subscription ? "https://api.openai.com/v1" : normalizeBaseUrl(input.baseUrl);
   const apiMode = normalizeApiMode(input.type, input.apiMode);
   const apiKeyRef = `openfic.provider.${id}`;
   const now = new Date().toISOString();
   const existing = await db.getFirstAsync<ProviderRow>("SELECT * FROM providers WHERE id = ?", id);
   const previousApiKey = existing ? await SecureStore.getItemAsync(existing.api_key_ref) : null;
-  const apiKey = input.apiKey.trim();
+  const apiKey = subscription ? "" : input.apiKey.trim();
   // 编辑时留空只改名称/地址/接口，不覆盖已保存的 Key，避免"改个名字还要重新粘贴密钥"。
   const nextApiKey = apiKey || previousApiKey || "";
-  if (!nextApiKey) throw new Error("API Key 不能为空");
+  if (!subscription && !nextApiKey) throw new Error("API Key 不能为空");
   const headersRef = providerHeadersRef(id);
-  const customHeaders = input.customHeaders === undefined ? null : validateCustomHeaders(input.customHeaders);
+  const customHeaders = subscription ? [] : input.customHeaders === undefined ? null : validateCustomHeaders(input.customHeaders);
   const previousHeadersRaw = existing ? await SecureStore.getItemAsync(headersRef) : null;
   const existingHeaders = parseCustomHeadersJson(previousHeadersRaw);
   const nextHeaderNames = (customHeaders ?? existingHeaders).map((header) => header.key);
@@ -688,6 +690,7 @@ export async function saveProvider(input: {
 }
 
 export async function getProviderApiKey(provider: Provider): Promise<string> {
+  if (provider.type === "chatgpt_subscription") return "";
   return (await SecureStore.getItemAsync(provider.apiKeyRef)) ?? "";
 }
 

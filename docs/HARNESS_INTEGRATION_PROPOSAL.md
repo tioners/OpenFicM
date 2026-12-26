@@ -1,5 +1,7 @@
 # OpenFicM 手机本地双 CLI 内核接入
 
+相关提案：[Native 与 Codex 共用 ChatGPT 订阅 Provider](CHATGPT_SUBSCRIPTION_PROVIDER.md)。该方案允许 Native 独立运行，无需安装 CLI；Codex 内核适配细节见 [ChatGPT 订阅接入 Codex 内核设计](CHATGPT_SUBSCRIPTION_CODEX_DESIGN.md)。
+
 > **独立 CLI 缝合实验版：将 Codex / AGY CLI 接入创作助手，主要用于特殊 API 接入需求；非特殊情况不建议使用，日常创作优先使用普通版。** 本次改动仅在 cli-harness-beta 分支，不替代普通版。
 
 核对日期：2026-12-01。本文为开发状态说明，不是已发布公告。
