@@ -60,6 +60,7 @@ import {
 } from "./tool-helpers";
 import {
   resolveChapterReference,
+  resolveNoteCategoryReference,
   resolveNoteReference,
   resolveVolumeReference,
 } from "./record-lookup";
@@ -350,7 +351,7 @@ export const agentTools: AgentToolDefinition[] = [
         content: { type: "string", description: "笔记内容" },
         volume_id: { type: "string", description: "归属卷 ID 或卷名；只写卷则为卷级笔记" },
         chapter_id: { type: "string", description: "归属章节 ID 或章节标题；写了则为章级笔记，卷自动跟随该章" },
-        category_id: { type: "string", description: "可选的笔记分类 ID，来自 list_note_categories" },
+        category_id: { type: "string", description: "可选的笔记分类 ID 或分类名称，来自 list_note_categories" },
       },
       required: ["title", "content"],
       additionalProperties: false,
@@ -776,15 +777,19 @@ export async function executeAgentTool(
   if (name === "write_note") {
     const chapterRef = optionalString(args, "chapter_id");
     const volumeRef = optionalString(args, "volume_id");
+    const categoryRef = optionalString(args, "category_id");
     const chapter = chapterRef ? await resolveChapterReference(projectId, chapterRef) : null;
     const volume = !chapter && volumeRef ? await resolveVolumeReference(projectId, volumeRef) : null;
+    const category = categoryRef && categoryRef.trim().toLowerCase() !== "none"
+      ? await resolveNoteCategoryReference(projectId, categoryRef)
+      : null;
     const note = await createNote({
       projectId,
       title: requiredString(args, "title"),
       content: requiredString(args, "content"),
       volumeId: volume?.id ?? null,
       chapterId: chapter?.id ?? null,
-      categoryId: optionalString(args, "category_id"),
+      categoryId: category?.id ?? null,
     });
     return { success: true, note_id: note.id, title: note.title, scope: noteScope(note) };
   }
