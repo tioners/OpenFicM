@@ -6,7 +6,9 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Keyboard,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -195,6 +197,45 @@ function ErrorDetails({ detail }: { detail: string }) {
         <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={15} color={colors.textMuted} />
       </Pressable>
       {expanded ? <Text selectable style={styles.errorDetailsText}>{detail}</Text> : null}
+    </View>
+  );
+}
+
+function AssistantKeyboardArea({ children }: { children: React.ReactNode }) {
+  const area = useRef<View>(null);
+  const [keyboard, setKeyboard] = useState(() => Keyboard.metrics());
+  const [bottom, setBottom] = useState(0);
+  const measure = useCallback(() => {
+    area.current?.measureInWindow((_x, y, _width, height) => {
+      if (height > 0) setBottom(y + height);
+    });
+  }, []);
+
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS !== "android") return;
+    const show = Keyboard.addListener("keyboardDidShow", event => {
+      setKeyboard(event.endCoordinates);
+      measure();
+    });
+    const hide = Keyboard.addListener("keyboardDidHide", () => setKeyboard(undefined));
+    setKeyboard(Keyboard.metrics());
+    measure();
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, [measure]));
+
+  if (Platform.OS !== "android") {
+    return <KeyboardAvoidingView style={styles.flex} behavior="height" automaticOffset>{children}</KeyboardAvoidingView>;
+  }
+
+  // 底部导航显隐会改变可用区域。测量外层，避免占位高度影响下一次测量。
+  const overlap = keyboard ? Math.max(0, bottom - keyboard.screenY) : 0;
+  return (
+    <View ref={area} collapsable={false} style={styles.flex} onLayout={measure}>
+      {children}
+      <View pointerEvents="none" style={{ height: overlap }} />
     </View>
   );
 }
@@ -868,7 +909,7 @@ export function AssistantScreen() {
           </Text>
         </Pressable>
       </View>
-      <KeyboardAvoidingView style={styles.flex} behavior="height" automaticOffset>
+      <AssistantKeyboardArea>
         <View style={styles.flex}>
           <FlatList
             // 切换对话时整体重建：不同对话的消息数量差异很大，不重建的话旧的滚动偏移
@@ -1074,7 +1115,7 @@ export function AssistantScreen() {
             </Pressable>
           </View>
         </View>
-      </KeyboardAvoidingView>
+      </AssistantKeyboardArea>
 
       <Modal visible={sessionPickerVisible} transparent animationType="slide" onRequestClose={() => setSessionPickerVisible(false)}>
         <SheetBackdrop onPress={() => setSessionPickerVisible(false)}>
