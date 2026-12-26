@@ -212,7 +212,7 @@ async function runProcessTurn(existingThreadId, expectedReply) {
   }, rejectTurnDone);
   const decoder = createJsonLineDecoder(value => peer.receive(value));
   child.stdout.on("data", chunk => { try { decoder.feed(chunk.toString()); } catch (error) { rejectTurnDone(error); } });
-  await peer.request("initialize", { clientInfo: { name: "openficm_android", title: "OpenFicM", version: "0.19.0" }, capabilities: { experimentalApi: true } });
+  await peer.request("initialize", { clientInfo: { name: "openficm_android", title: "OpenFicM", version: "0.19.1" }, capabilities: { experimentalApi: true } });
   await peer.notify("initialized");
   const thread = await peer.request(existingThreadId ? "thread/resume" : "thread/start", {
     ...(existingThreadId ? { threadId: existingThreadId } : {}),

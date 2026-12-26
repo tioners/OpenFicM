@@ -192,7 +192,7 @@ GGUF、APK、签名密钥与 `local.properties` 均不入库；全部固定资�
 - [zenstory-ai/oh-story-claudecode](https://github.com/zenstory-ai/oh-story-claudecode) — 写作 Skill 与子智能体内容来源（MIT）
 - [lornshrimp/Lorn.NovelWriteSkills](https://github.com/lornshrimp/Lorn.NovelWriteSkills) — 参考文风蒸馏方法与白名单资料来源（详见第三方声明）
 - [BAAI/bge-small-zh-v1.5](https://huggingface.co/BAAI/bge-small-zh-v1.5) 与 [BAAI/bge-reranker-base](https://huggingface.co/BAAI/bge-reranker-base) — 端侧中文语义检索与重排模型
-- 社区贡献者：感谢 [@shenjiayee](https://github.com/shenjiayee) 贡献 ChatGPT 订阅供应商支持（[#14](https://github.com/tioners/OpenFicM/pull/14)）、助手章节/笔记/技能引用宽松解析（[#16](https://github.com/tioners/OpenFicM/pull/16)）与 Android 助手页键盘避让修复（[#17](https://github.com/tioners/OpenFicM/pull/17)）；感谢 [@mcxianyujun](https://github.com/mcxianyujun) 贡献自定义云端嵌入/重排序 API（[#10](https://github.com/tioners/OpenFicM/pull/10)）、供应商自定义 HTTP 请求头支持（[#11](https://github.com/tioners/OpenFicM/pull/11)）及问题反馈（[#13](https://github.com/tioners/OpenFicM/issues/13)）
+- 社区贡献者：感谢 [@shenjiayee](https://github.com/shenjiayee) 贡献 ChatGPT 订阅供应商支持与 Codex 接入设计（[#12](https://github.com/tioners/OpenFicM/issues/12)、[#14](https://github.com/tioners/OpenFicM/pull/14)）、助手章节/笔记/技能引用宽松解析（[#16](https://github.com/tioners/OpenFicM/pull/16)）与 Android 助手页键盘避让修复（[#17](https://github.com/tioners/OpenFicM/pull/17)）；感谢 [@mcxianyujun](https://github.com/mcxianyujun) 贡献自定义云端嵌入/重排序 API（[#10](https://github.com/tioners/OpenFicM/pull/10)）、供应商自定义 HTTP 请求头支持（[#11](https://github.com/tioners/OpenFicM/pull/11)）及问题反馈（[#13](https://github.com/tioners/OpenFicM/issues/13)）
 
 ## 社区
 

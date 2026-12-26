@@ -14,6 +14,7 @@ test('release version is synchronized across all build inputs', () => {
   assert.equal(lock.packages[''].version, pkg.version);
   assert.equal(expo.version, pkg.version);
   assert.ok(gradle.includes('versionName "' + pkg.version + '"'));
+  assert.ok(gradle.includes('versionCode ' + expo.android.versionCode));
 });
 
 test('formal release uses com.openfic.mobile applicationId and preserves Java namespace', () => {

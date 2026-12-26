@@ -1,6 +1,6 @@
 # Android 端 ChatGPT 订阅 Provider 接入方案
 
-状态：Native 订阅 Provider 已在 `v0.19.0` 合入发布（PR #14）；Codex 内核适配已在分支 `feat/chatgpt-subscription-codex` 完成实现并通过离线回归与真实 Codex 本地回环验证（待 Android 真机验收），详细设计见 [ChatGPT 订阅接入 Codex 内核设计](CHATGPT_SUBSCRIPTION_CODEX_DESIGN.md)。扩展自[上游 Issue #12](https://github.com/tioners/OpenFicM/issues/12)。
+状态：Native 订阅 Provider 已在 `v0.19.0` 合入发布（PR #14）；Codex 内核适配已在 `v0.19.1` 合入发布并通过离线回归与真实 Codex 本地回环验证，详细设计见 [ChatGPT 订阅接入 Codex 内核设计](CHATGPT_SUBSCRIPTION_CODEX_DESIGN.md)。扩展自[上游 Issue #12](https://github.com/tioners/OpenFicM/issues/12)。
 
 ## 用户体验
 

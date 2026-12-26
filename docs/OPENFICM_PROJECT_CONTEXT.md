@@ -10,7 +10,7 @@ OpenFicM 是 OpenFic 的 React Native Android 独立移动端重构，不是把�
 
 应用不是完全断网产品：作品数据和本地 Agent 运行时在手机上，用户仍可配置任意供应商的模型 API、获取供应商模型列表，并在首次启动时从 GitHub/Hugging Face 获取 Agent、Skill、嵌入和重排资源。API Base URL、Key、模型和供应商均由用户配置。
 
-当前正式版本：0.19.0（2026-12-26）。合入社区贡献者 `@shenjiayee` 的三项 PR：支持 ChatGPT 订阅供应商（原版 Native 内核，#14）、统一章节/笔记/卷/技能引用宽松解析并补齐 `write_note` 分类名解析（#16）、修复 Android 助手页收起软键盘后输入栏悬空与再次弹出遮挡（#17，由 `@mcxianyujun` 反馈 #13）。0.18.3（2026-12-16）合入 `@mcxianyujun` 的两项 PR：支持自定义云端嵌入/重排序模型 API（#10）与供应商自定义 HTTP 请求头（#11）。0.18.2 修复 AGY 内核 `ask_user` 工具重复注册导致的启动失败；0.18.1 针对原版创作助手运行时完成五项工具调用效率治理并重写 GitHub 主页 README.md / README_EN.md。
+当前正式版本：0.19.1（2026-12-26）。完成 ChatGPT 订阅接入 Codex 内核（#12，抽取原生共享 `ChatGptCredentialStore`、子进程 `ACCESS_TOKEN` 隔离注入、按账号隔离 `CODEX_HOME` 与轮初 401 强制刷新恢复、接入 Codex `final_answer` 实时 `onTextDelta` 流式预览），并修复正式版 APK 缺少 `assets/harness/codex-model-catalog.json` 模型目录的问题。0.19.0（2026-12-26）合入社区贡献者 `@shenjiayee` 的三项 PR：支持 ChatGPT 订阅供应商（原版 Native 内核，#14）、统一章节/笔记/卷/技能引用宽松解析并补齐 `write_note` 分类名解析（#16）、修复 Android 助手页收起软键盘后输入栏悬空与再次弹出遮挡（#17，由 `@mcxianyujun` 反馈 #13）。0.18.3（2026-12-16）合入 `@mcxianyujun` 的两项 PR：支持自定义云端嵌入/重排序模型 API（#10）与供应商自定义 HTTP 请求头（#11）。0.18.2 修复 AGY 内核 `ask_user` 工具重复注册导致的启动失败；0.18.1 针对原版创作助手运行时完成五项工具调用效率治理并重写 GitHub 主页 README.md / README_EN.md。
 
 0.18.0（2026-12-08）将 `cli-harness-beta`（`0.18.0-cli-beta.1` ~ `beta.8`）的多内核能力转正合入 `main`，同步对接最新 `oh-story-claudecode`（v0.13.2）目录结构，并修复助手子智能体超时循环、写入后向量索引阻塞与 Chat 流式漏 `[DONE]` 假死问题。
 
@@ -21,7 +21,7 @@ OpenFicM 是 OpenFic 的 React Native Android 独立移动端重构，不是把�
 GitHub 仓库：
 
 - 源码：https://github.com/tioners/OpenFicM
-- 正式 Release：https://github.com/tioners/OpenFicM/releases/tag/v0.19.0
+- 正式 Release：https://github.com/tioners/OpenFicM/releases/tag/v0.19.1
 - 上游 OpenFic：https://github.com/syrizelink/OpenFic
 - Skill/Agent 内容来源：https://github.com/zenstory-ai/oh-story-claudecode（原 worldwonderer/oh-story-claudecode）
 
@@ -30,15 +30,15 @@ GitHub 仓库：
 ## 2. 当前交付状态
 
 - Git 分支：main
-- 最新源码提交：本次 0.19.0 发布提交，以 v0.19.0 标签为准
-- 本轮审查基线：8c46ddb fix(agent): 补齐 write_note 对笔记分类名称的解析与参数说明
-- Release 标签：v0.19.0
+- 最新源码提交：本次 0.19.1 发布提交，以 v0.19.1 标签为准
+- 本轮审查基线：c7e0619 feat(provider): 支持 ChatGPT 订阅接入 Codex 内核并补齐账号隔离与回归测试 (#12)
+- Release 标签：v0.19.1
 - Android applicationId：com.openfic.mobile（Kotlin/Manifest namespace 保留 com.openfic.mobile.beta）
-- versionCode：36
-- versionName：0.19.0
+- versionCode：37
+- versionName：0.19.1
 - 最低 Android：9.0，minSdk 28
 - ABI：仅 arm64-v8a
-- Release APK：仓库根目录 OpenFicM-Android-0.19.0.apk；APK 和密钥均被 Git 忽略
+- Release APK：仓库根目录 OpenFicM-Android-0.19.1.apk；APK 和密钥均被 Git 忽略
 - 正式签名证书 SHA-256：c5dd7c047dc88fdeee64bd4311cddbe7ebc3ba60ea1485670b7543870dddf863
 
 0.16.0 继续使用 0.7.0 的正式证书，可以直接覆盖升级；内容是设置页二级菜单的系统返回键和上下文保留策略，见 docs/releases/v0.16.0.md。0.15.0 是助手能力对齐上游的一版（联网搜索、网页读取、计划、附件、角色关系、笔记分类、技能管理）并修复 Responses 接口的 `reasoning_text` 400，见 docs/releases/v0.15.0.md。0.14.0 的内容是限流治理、`reasoning_content` 400 修复和与上游的一轮对齐，见 docs/releases/v0.14.0.md 与下文"0.14.0 发布记录"。0.13.1 是 0.13.0 的补充加固：用户仍贴出 `properties[N].value = "STRING"` 的 400，用旧算法模拟 build 智能体 22 个工具可完整复现该报错（说明来自旧包），因此新版在请求组装处再加 `sanitizeGeminiSchema` 递归清洗——参数表出现字符串等非对象值就地改写为 `{ type }`，并让失败提示能识别 Gemini 格式错误、直接引导核对版本，详见 docs/releases/v0.13.1.md。0.13.0 的三件事：夜间模式（调色板代理 + 按明暗缓存样式表）、断连执行记录（占位消息落盘 + 重试注入已完成写操作摘要）、Gemini 400 根因修复（`toGeminiSchema` 把 properties 映射当成 schema），见 v0.13.0.md。0.12.1 去掉关键词预判（v0.12.1.md），0.12.0 助手回复改为 Markdown 渲染（v0.12.0.md），0.11.0 见 v0.11.0.md（该版发布时本文件未同步，已补记）。更早：0.10.3 弹层与对话滚动修复（v0.10.3.md）、0.10.2 独占事务外键失效导致的孤儿数据（v0.10.2.md）、0.10.1 文风选择器统一（v0.10.1.md）、0.10.0 蒸馏后台化与供应商接口选择（v0.10.0.md）。
@@ -276,6 +276,19 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 - Release 资产 OpenFicM-Android-0.10.3.apk，132,591,768 字节（126.45 MiB），SHA-256 C519D1E444425614669F7782E63C9E4647F35C1099E9780F1AC2EDFA2A8CB47E。
 - 包内核对：Hermes bundle（4,817,492 字节）按 1 字节命中全部 7 个新标识（jumpToBottom、sheetListScroll、questionScroll、formScroll 两处、modelSheetScroll、editSheetScroll、directoryListScroll），确认修复已进包。
 - 未做真机验证：进入定位最新、仅底部跟随、切页保留位置、悬浮按钮、长世界书条目保存、设置页与写作页弹层滚动都要在真机上确认一次。
+
+### 0.19.1 发布记录（2026-12-26，正式版）
+
+- 目标：落地 Issue #12（ChatGPT 订阅接入 Codex 内核，设计稿由 `@shenjiayee` 贡献），同时修复此前正式版 APK 漏打 `assets/harness/codex-model-catalog.json` 导致手机端下载完 Codex 增量包后仍无法启用的问题。
+- 合入内容：
+  1. 固化 `codex-model-catalog.json` 入包（`9df41fa`）：从固定上游 `openai/codex@3d86e43b`（`rust-v0.172.0`）提取 `models.json` 经 `buildCodexMobileCatalog` 清洗入库并解除 `.gitignore` 忽略，在 `test-cli-experimental-release.mjs` 增加资产与 `tool_mode === "direct"` 门禁校验；新增 `HarnessModule.ensureSubscriptionModelInCatalog` 为不在静态目录内的新订阅模型动态注入 `use_responses_lite: true` 目录项。
+  2. 原生共享凭据与子进程隔离注入（`9df41fa`、`c7e0619`）：新增 `ChatGptCredentialStore.kt` 在 `MainApplication` 单例注入 `OpenFicMPackage` 与 `HarnessPackage`，支持按账号 `ref` 分桶串行刷新、应用内代理继承、退出登录代数（`generation`）校验与强杀关联 Codex 进程，以及 `forceRefresh` 轮初 401 强制刷新；`HarnessModule.start` 直接向子进程注入 `ACCESS_TOKEN` 并纳入 `Session.secrets` 整行脱敏。
+  3. JS 内核策略、运行时隔离与流式增量（`c7e0619`）：放行 `chatgpt_subscription` + `codex`，生成 `[model_providers.openai_chatgpt_plan]` 配置（锁定官方地址、关闭 WebSocket、拒绝自定义请求头）；订阅 `scope` 纳入 `provider.id` 实现跨账号隔离；接入 Codex `final_answer` 实时 `onTextDelta` 流式回显并过滤 `commentary` 草稿。
+- 正式版标识：从 `feat/chatgpt-subscription-codex` 快进合入 `main`，`versionCode` 升至 `37`，`versionName` 为 `0.19.1`，包名保持 `com.openfic.mobile`。
+- 验证：`npm run type-check`、`npx tsc --noEmit --noUnusedLocals --noUnusedParameters`、`npm run test:harness`（11 组 155 项断言全绿）及桌面端真实 `codex app-server` 本地回环三场景冒烟测试全部通过。手机端 `rust-v0.172.0` ARM64 增量包直连 OpenAI 线上预览接口待真机确认。
+- 构建：PowerShell 执行 `scripts/build-release.ps1`，Gradle `assembleRelease` BUILD SUCCESSFUL（1m52s，584 个任务，无 GGUF 条目）；`apksigner` v2 通过、正式证书仍为 `c5dd7c04…`；`aapt2` 报 package `com.openfic.mobile`、versionCode 37、versionName `0.19.1`、application-label `OpenFicM`、targetSdk 36、仅 `arm64-v8a`。
+- Release 资产 `OpenFicM-Android-0.19.1.apk`，71,073,001 字节（67.78 MiB），SHA-256 `92CEAD43B9D321C0D651F589736F3FF57E26DBF25D741BFF03201420A44BC0C8`。
+- 包内核对：包内 1227 个条目，含 `assets/harness/codex-model-catalog.json`（648,610 字节）；Hermes bundle（5,373,388 字节）命中 `openai_chatgpt_plan`、`chatgptSubscription`、`ACCESS_TOKEN`、`forceSubscriptionRefresh`、`0.19.1`；DEX 命中 `ChatGptCredentialStore`、`ChatGptAccessTokenLease`、`ensureSubscriptionModelInCatalog`、`stopSessionsForCredential`。
 
 ### 0.19.0 发布记录（2026-12-26，正式版）
 

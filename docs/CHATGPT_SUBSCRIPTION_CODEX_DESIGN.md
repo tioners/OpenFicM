@@ -2,7 +2,7 @@
 
 最后更新：2026-12-26
 
-状态：已在分支 `feat/chatgpt-subscription-codex` 完成代码实现、全套离线回归测试（11 组 155 项断言）与桌面端真实 Codex app-server 本地回环冒烟验证，待 Android 真机实测验收。基于 OpenFicM 0.19.0（已合入 Native 订阅 PR #14）与 [ChatGPT 订阅 Provider 方案](CHATGPT_SUBSCRIPTION_PROVIDER.md)。
+状态：已在 `v0.19.1` 合入发布，完成全套离线回归测试（11 组 155 项断言）与桌面端真实 Codex app-server 本地回环冒烟验证。基于 OpenFicM 0.19.0（已合入 Native 订阅 PR #14）与 [ChatGPT 订阅 Provider 方案](CHATGPT_SUBSCRIPTION_PROVIDER.md)。
 
 相关代码：
 - [kernel-policy.ts](../mobile-rn/src/agent/harness/kernel-policy.ts)
